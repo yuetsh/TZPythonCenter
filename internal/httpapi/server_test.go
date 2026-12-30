@@ -327,6 +327,14 @@ func TestAdminAuthAndTokens(t *testing.T) {
 	if len(tokData["token"].(string)) < 32 {
 		t.Fatalf("token too short: %v", tokData)
 	}
+	if tokData["school"] != "测试学校" || tokData["room_name"] != "1号机房" {
+		t.Fatalf("token school/room unexpected: %v", tokData)
+	}
+	putID := itoa(int(tokData["id"].(float64)))
+	st, out = env.adminJSON("PUT", "/api/admin/tokens/"+putID, map[string]string{"school": "新学校", "room_name": "2号机房"})
+	if st != 200 || out["data"].(map[string]any)["school"] != "新学校" {
+		t.Fatalf("update token unexpected: %d %v", st, out)
+	}
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
 	list := out["data"].([]any)
 	if len(list) != 1 {

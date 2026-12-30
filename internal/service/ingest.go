@@ -93,6 +93,51 @@ func (s *Service) CreateToken(school, roomName, name, roomID string) (ReportToke
 	return t, nil
 }
 
+// UpdateToken 修改已有令牌的学校、机房名称，并同步到该令牌历史上报数据。
+func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, error) {
+	school = strings.TrimSpace(school)
+	roomName = strings.TrimSpace(roomName)
+	if id <= 0 {
+		return ReportToken{}, badRequest("令牌 ID 无效")
+	}
+	if school == "" {
+		return ReportToken{}, badRequest("请填写学校名称")
+	}
+	if roomName == "" {
+		return ReportToken{}, badRequest("请填写机房名称")
+	}
+	if len(school) > 100 {
+		return ReportToken{}, badRequest("学校名称过长")
+	}
+	if len(roomName) > 64 {
+		return ReportToken{}, badRequest("机房名称过长")
+	}
+	// 检查令牌是否存在
+	var t ReportToken
+	var enabled int
+	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
+		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
+	if err == sql.ErrNoRows {
+		return ReportToken{}, notFound("令牌不存在")
+	}
+	if err != nil {
+		return ReportToken{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE report_tokens SET school=?, room_name=? WHERE id=?`, school, roomName, id); err != nil {
+		return ReportToken{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE submissions SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
+		return ReportToken{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE report_batches SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
+		return ReportToken{}, err
+	}
+	t.School = school
+	t.RoomName = roomName
+	t.Enabled = enabled == 1
+	return t, nil
+}
+
 func (s *Service) DeleteToken(id int64) error {
 	res, err := s.db.Exec(`DELETE FROM report_tokens WHERE id=?`, id)
 	if err != nil {

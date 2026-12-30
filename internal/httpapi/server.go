@@ -86,6 +86,7 @@ func (s *Server) routes() {
 			r.Get("/batches", s.adminBatches)
 			r.Get("/tokens", s.adminListTokens)
 			r.Post("/tokens", s.adminCreateToken)
+			r.Put("/tokens/{id}", s.adminUpdateToken)
 			r.Delete("/tokens/{id}", s.adminDeleteToken)
 			r.Post("/backup", s.adminBackup)
 		})
@@ -496,6 +497,28 @@ func (s *Server) adminCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.svc.CreateToken(req.School, req.RoomName, req.Name, req.RoomID)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, t)
+}
+
+func (s *Server) adminUpdateToken(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusBadRequest, 40001, "令牌 ID 无效")
+		return
+	}
+	var req struct {
+		School   string `json:"school"`
+		RoomName string `json:"room_name"`
+	}
+	if err := readJSON(r, 1<<20, &req); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	t, err := s.svc.UpdateToken(id, req.School, req.RoomName)
 	if err != nil {
 		s.respondErr(w, err)
 		return

@@ -684,6 +684,7 @@
             '<td class="nowrap">' + esc(fmtTime(t.last_used_at)) + '</td>' +
             '<td class="nowrap">' + esc(fmtTime(t.created_at)) + '</td>' +
             '<td><button class="btn secondary small" data-copy="' + esc(t.token) + '">复制上报码</button> ' +
+            '<button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
             '<button class="btn danger small" data-del="' + t.id + '">删除</button></td></tr>';
         }).join('') +
         '</tbody></table></div>' : '<div class="empty">尚未添加学校机房</div>') +
@@ -707,6 +708,11 @@
     el.querySelectorAll('button[data-copy]').forEach(function (btn) {
       btn.addEventListener('click', function () { copyText(btn.dataset.copy); });
     });
+    el.querySelectorAll('button[data-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openTokenEdit(Number(btn.dataset.edit), btn.dataset.school, btn.dataset.room);
+      });
+    });
     el.querySelectorAll('button[data-del]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         if (!confirm('删除后该机房的教师机将无法上报，确定删除？')) return;
@@ -716,6 +722,32 @@
           loadTokens();
         } catch (e) { toast(e.message, true); }
       });
+    });
+  }
+
+  function openTokenEdit(id, school, room) {
+    $('modalRoot').innerHTML = '<div class="modal-mask" id="editMask"><div class="modal" style="max-width:520px">' +
+      '<div class="modal-head"><h2>编辑学校机房</h2><button class="btn secondary small" id="closeEdit">关闭</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="field" style="margin-bottom:12px"><label>学校</label><input type="text" class="w-full" id="editSchool" value="' + esc(school) + '"></div>' +
+      '<div class="field" style="margin-bottom:16px"><label>机房</label><input type="text" class="w-full" id="editRoom" value="' + esc(room) + '"></div>' +
+      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该机房历史上报数据的学校和机房名称，上报码保持不变。</div>' +
+      '<button class="btn" id="saveEdit">保存</button>' +
+      '</div></div></div>';
+    var mask = $('editMask');
+    $('closeEdit').addEventListener('click', closeModal);
+    mask.addEventListener('click', function (ev) { if (ev.target === mask) closeModal(); });
+    $('saveEdit').addEventListener('click', async function () {
+      var s = $('editSchool').value.trim();
+      var r = $('editRoom').value.trim();
+      if (!s) { toast('请填写学校名称', true); return; }
+      if (!r) { toast('请填写机房名称', true); return; }
+      try {
+        await api('PUT', '/api/admin/tokens/' + id, { school: s, room_name: r });
+        closeModal();
+        toast('已保存');
+        loadTokens();
+      } catch (e) { toast(e.message, true); }
     });
   }
 
