@@ -404,3 +404,80 @@ func TestClearAllData(t *testing.T) {
 		t.Fatalf("submissions not cleared")
 	}
 }
+
+func TestReportIngestBySchoolRoomTeacher(t *testing.T) {
+	env := setup(t)
+	rec := sampleRecord("S100", 1, "2026-12-30T03:00:00Z", 35)
+	rec.ExamID = "e_002"
+	body, err := json.Marshal(model.ReportBatch{
+		School: "台州市第一职业技术学校", RoomName: "1号机房", TeacherName: "李老师",
+		ExamID: "e_002", BatchID: "batch-free-1", Records: []model.ReportRecord{rec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 缺少教师姓名 -> 401
+	noTeacher, _ := json.Marshal(model.ReportBatch{
+		School: "台州市第一职业技术学校", RoomName: "1号机房",
+		ExamID: "e_002", BatchID: "batch-free-0", Records: []model.ReportRecord{rec},
+	})
+	if st, _ := env.postReport(noTeacher, "", "", ""); st != http.StatusUnauthorized {
+		t.Fatalf("missing teacher status = %d, want 401", st)
+	}
+	// 不带令牌，仅凭学校+机房+教师姓名上报
+	if st, out := env.postReport(body, "", "", ""); st != http.StatusOK {
+		t.Fatalf("free ingest status = %d %v", st, out)
+	}
+	// 同版本重复 -> ignored，且不会重复建机房
+	if _, out := env.postReport(body, "", "", ""); out["data"] != nil {
+		d := out["data"].(map[string]any)
+		if int(d["ignored"].(float64)) != 1 {
+			t.Fatalf("dedup result unexpected: %v", d)
+		}
+	}
+
+	env.login()
+	st, out := env.adminJSON("GET", "/api/admin/submissions?exam_id=e_002", nil)
+	if st != 200 {
+		t.Fatalf("list status = %d", st)
+	}
+	items := out["data"].(map[string]any)["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %v", items)
+	}
+	got := items[0].(map[string]any)
+	if got["school"] != "台州市第一职业技术学校" || got["room_name"] != "1号机房" || got["teacher_name"] != "李老师" {
+		t.Fatalf("school/room/teacher unexpected: %v", got)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
+	foundBatch := false
+	for _, b := range out["data"].([]any) {
+		bm := b.(map[string]any)
+		if bm["batch_id"] == "batch-free-1" && bm["teacher_name"] == "李老师" {
+			foundBatch = true
+		}
+	}
+	if !foundBatch {
+		t.Fatalf("batch teacher_name not recorded: %v", out["data"])
+	}
+	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
+	if len(out["data"].([]any)) != 1 {
+		t.Fatalf("token list unexpected: %v", out["data"])
+	}
+
+	// 旧方式（令牌）仍可用，且按学校+机房复用同一机房
+	toks := out["data"].([]any)
+	tokMap := toks[0].(map[string]any)
+	tokStr := tokMap["token"].(string)
+	body2, _ := json.Marshal(model.ReportBatch{
+		School: "台州市第一职业技术学校", RoomName: "1号机房", TeacherName: "李老师",
+		ExamID: "e_002", BatchID: "batch-free-2", Records: []model.ReportRecord{sampleRecord("S101", 1, "2026-12-30T03:05:00Z", 20)},
+	})
+	if st, out := env.postReport(body2, tokStr, "", ""); st != http.StatusOK {
+		t.Fatalf("token fallback ingest status = %d %v", st, out)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
+	if len(out["data"].([]any)) != 1 {
+		t.Fatalf("token fallback should reuse room, got %v", out["data"])
+	}
+}

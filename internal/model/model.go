@@ -37,8 +37,11 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	RoomID  string         `json:"room_id"`
-	ExamID  string         `json:"exam_id"`
-	BatchID string         `json:"batch_id"`
-	Records []ReportRecord `json:"records"`
+	RoomID      string         `json:"room_id"`
+	School      string         `json:"school,omitempty"`
+	RoomName    string         `json:"room_name,omitempty"`
+	TeacherName string         `json:"teacher_name,omitempty"`
+	ExamID      string         `json:"exam_id"`
+	BatchID     string         `json:"batch_id"`
+	Records     []ReportRecord `json:"records"`
 }

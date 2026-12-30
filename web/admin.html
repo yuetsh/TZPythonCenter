@@ -383,14 +383,15 @@
   function batchesTable(list) {
     if (!list || !list.length) return '<div class="empty">暂无上报批次</div>';
     var html = '<div class="table-wrap"><table><thead><tr>' +
-      '<th class="nowrap">时间</th><th>状态</th><th>学校</th><th>机房</th><th>考试 ID</th>' +
+      '<th class="nowrap">时间</th><th>状态</th><th>学校</th><th>机房</th><th>教师</th><th>考试 ID</th>' +
       '<th>记录数</th><th>新增</th><th>更新</th><th>忽略</th><th>来源 IP</th><th>批次 ID</th><th>错误信息</th>' +
       '</tr></thead><tbody>';
     list.forEach(function (b) {
       html += '<tr><td class="nowrap">' + esc(fmtTime(b.created_at)) + '</td>' +
         '<td><span class="tag ' + (b.status === 'ok' ? 'ok' : 'rejected') + '">' +
         (b.status === 'ok' ? '成功' : '拒绝') + '</span></td>' +
-        '<td>' + esc(b.school || '—') + '</td><td>' + esc(b.room_name || b.room_id || '—') + '</td><td class="mono">' + esc(b.exam_id) + '</td>' +
+        '<td>' + esc(b.school || '—') + '</td><td>' + esc(b.room_name || b.room_id || '—') + '</td>' +
+        '<td>' + esc(b.teacher_name || '—') + '</td><td class="mono">' + esc(b.exam_id) + '</td>' +
         '<td>' + b.count + '</td><td>' + b.inserted + '</td><td>' + b.updated + '</td><td>' + b.ignored + '</td>' +
         '<td class="mono">' + esc(b.remote_ip) + '</td><td class="mono break">' + esc(b.batch_id) + '</td>' +
         '<td>' + esc(b.error) + '</td></tr>';
@@ -584,7 +585,7 @@
       '<button class="btn secondary small" id="closeDetail">关闭</button></div>' +
       '<div class="modal-body">' +
       '<div class="kv">' +
-      kv('学校', d.school || '—') + kv('机房', d.room_name || d.room_id) +
+      kv('学校', d.school || '—') + kv('机房', d.room_name || d.room_id) + kv('教师', d.teacher_name || '—') +
       kv('考试', (d.exam_title || '') + (d.exam_id ? '（' + d.exam_id + '）' : '')) +
       kv('准考证号', d.exam_no) + kv('姓名', d.name) + kv('班级', d.class_name || '—') +
       kv('总分', fmtNum(d.total_score)) + kv('版本', d.revision) +
@@ -669,7 +670,7 @@
   function renderTokens() {
     var el = $('tab-tokens');
     var html = '<div class="card"><h2>添加学校机房</h2>' +
-      '<div class="hint" style="margin-bottom:12px">填写学校和机房名称后生成「机房上报码」，把它交给该机房的教师机：在教师机管理台「AI 与上报 → 上报配置」中粘贴上报码即可，无需再填写机房 ID。一个机房对应一个上报码。</div>' +
+      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称、教师姓名</b>即可直接上报，无需上报码；首次上报时中心会自动在此登记该学校机房。下面的「生成上报码」为可选项，保留用于兼容旧版本教师机或需要令牌鉴权的场景。</div>' +
       '<div class="form-row">' +
       '<div class="field"><label>学校</label><input type="text" id="tokSchool" placeholder="如：台州市第一职业技术学校"></div>' +
       '<div class="field"><label>机房</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
@@ -704,7 +705,7 @@
           school: school,
           room_name: roomName
         });
-        toast('已生成上报码，请复制到教师机');
+        toast('已添加上报机房');
         loadTokens();
       } catch (e) { toast(e.message, true); }
     });

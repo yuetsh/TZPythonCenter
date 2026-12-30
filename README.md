@@ -95,16 +95,24 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 ```
 POST /api/report            （兼容 POST /api/v1/report）
 Content-Type: application/json
-Authorization: Bearer <token>
+Authorization: Bearer <token>                       （可选；免上报码方式可不带）
 X-Room-Id: <room_id>
 X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时校验）
 ```
+
+鉴权两种方式：
+
+- **免上报码（推荐）**：不携带 `Authorization`，请求体中必须包含 `school`（学校名称）、`room_name`（机房名称）、`teacher_name`（教师姓名）。中心按「学校 + 机房名称」识别机房，首次上报自动登记（内部仍会生成一条机房记录，但教师机无需填写上报码），并记录该批次的教师姓名；缺任一项返回 401。
+- **机房上报码（兼容）**：携带 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，其他请求体里的学校/机房字段不覆盖令牌绑定信息。
 
 请求体（与教师机 `ReportBatch` 一致）：
 
 ```json
 {
   "room_id": "room-1",
+  "school": "台州市第一职业技术学校",
+  "room_name": "1号机房",
+  "teacher_name": "张老师",
   "exam_id": "e_xxx",
   "batch_id": "uuid",
   "records": [
@@ -168,7 +176,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
 - **成绩查询**：按机房、考试、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
-- **上报令牌**：创建/删除令牌，可绑定机房
+- **上报令牌**：查看由免码上报自动登记的学校机房，或创建/删除兼容用的机房上报码
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
 管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。

@@ -32,6 +32,7 @@ type SubmissionSummary struct {
 	RoomID          string   `json:"room_id"`
 	School          string   `json:"school"`
 	RoomName        string   `json:"room_name"`
+	TeacherName     string   `json:"teacher_name"`
 	ExamID          string   `json:"exam_id"`
 	ExamTitle       string   `json:"exam_title"`
 	ExamNo          string   `json:"exam_no"`
@@ -198,7 +199,7 @@ func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int,
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	q := `SELECT id, room_id, school, room_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id
 		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, exam_no LIMIT ? OFFSET ?`
 	args = append(args, f.PageSize, (f.Page-1)*f.PageSize)
@@ -211,7 +212,7 @@ func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int,
 	for rows.Next() {
 		var r SubmissionSummary
 		var total sql.NullFloat64
-		if err := rows.Scan(&r.ID, &r.RoomID, &r.School, &r.RoomName, &r.ExamID, &r.ExamTitle, &r.ExamNo, &r.Name, &r.ClassName,
+		if err := rows.Scan(&r.ID, &r.RoomID, &r.School, &r.RoomName, &r.TeacherName, &r.ExamID, &r.ExamTitle, &r.ExamNo, &r.Name, &r.ClassName,
 			&total, &r.Revision, &r.SubmittedAt, &r.UpdatedAt, &r.FirstReceivedAt, &r.LastReceivedAt, &r.LastBatchID); err != nil {
 			return nil, 0, err
 		}
@@ -228,11 +229,11 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 	var d SubmissionDetail
 	var total sql.NullFloat64
 	var answersJSON, scoresJSON string
-	err := s.db.QueryRow(`SELECT id, room_id, school, room_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	err := s.db.QueryRow(`SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
 		client_uuid, ip, ua, answers_json, scores_json
 		FROM submissions WHERE id=?`, id).Scan(
-		&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+		&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
 		&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
 		&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON)
 	if err == sql.ErrNoRows {
@@ -256,7 +257,7 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 func (s *Service) loadExportRows(f SubmissionFilter) ([]SubmissionDetail, error) {
 	f = normalizeFilter(f)
 	where, args := s.buildSubmissionWhere(f)
-	q := `SELECT id, room_id, school, room_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
 		client_uuid, ip, ua, answers_json, scores_json
 		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, exam_no`
@@ -270,7 +271,7 @@ func (s *Service) loadExportRows(f SubmissionFilter) ([]SubmissionDetail, error)
 		var d SubmissionDetail
 		var total sql.NullFloat64
 		var answersJSON, scoresJSON string
-		if err := rows.Scan(&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+		if err := rows.Scan(&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
 			&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
 			&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON); err != nil {
 			return nil, err
