@@ -5,7 +5,8 @@ FROM golang:1.27.5-alpine AS builder
 WORKDIR /src
 
 ENV CGO_ENABLED=0 \
-    GOOS=linux
+    GOOS=linux \
+    GOPROXY=https://goproxy.cn,direct
 
 # 先拉取依赖，充分利用 Docker 层缓存
 COPY go.mod go.sum ./
