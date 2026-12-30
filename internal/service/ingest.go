@@ -243,6 +243,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 	type cleanedRec struct {
 		rec                     model.ReportRecord
 		examNo, examID, roomID  string
+		school                  string
 		answersJSON, scoresJSON string
 	}
 	cleaned := make([]cleanedRec, 0, len(batch.Records))
@@ -283,8 +284,12 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		if err != nil {
 			return IngestResult{}, err
 		}
+		recSchool := strings.TrimSpace(rec.School)
+		if recSchool == "" {
+			recSchool = school
+		}
 		cleaned = append(cleaned, cleanedRec{
-			rec: rec, examNo: examNo, examID: examID, roomID: recRoom,
+			rec: rec, examNo: examNo, examID: examID, roomID: recRoom, school: recSchool,
 			answersJSON: string(answersJSON), scoresJSON: string(scoresJSON),
 		})
 	}
@@ -311,7 +316,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 				submitted_at, updated_at, ip, ua, answers_json, scores_json, total_score,
 				token_id, last_batch_id, first_received_at, last_received_at
 			) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				c.roomID, school, roomName, c.examID, c.examNo, rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
+				c.roomID, c.school, roomName, c.examID, c.examNo, rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
 				tok.ID, batchID, now, now); err != nil {
 				return IngestResult{}, err
@@ -331,7 +336,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 				WHERE id=?`,
 				rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
-				school, roomName, tok.ID, batchID, now, oldID); err != nil {
+				c.school, roomName, tok.ID, batchID, now, oldID); err != nil {
 				return IngestResult{}, err
 			}
 			res.Updated++

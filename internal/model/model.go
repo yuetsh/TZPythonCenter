@@ -21,6 +21,7 @@ type ReportRecord struct {
 	ClientUUID  string                     `json:"client_uuid"`
 	Revision    int                        `json:"revision"`
 	ExamNo      string                     `json:"exam_no"`
+	School      string                     `json:"school,omitempty"`
 	Name        string                     `json:"name"`
 	ClassName   string                     `json:"class_name"`
 	RoomID      string                     `json:"room_id"`
