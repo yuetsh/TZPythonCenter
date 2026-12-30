@@ -39,9 +39,12 @@ tzpythoncenter --version
 仓库提供 `Dockerfile`、`docker-compose.yml` 与 `.env.example`，多阶段构建出基于 Alpine 的非 root 运行镜像（纯静态二进制，无需 CGO）。
 
 ```bash
-# 1. 可选：配置端口与首次启动的管理员初始密码
+# 0. 确保外部代理网络存在（Nginx Proxy Manager 也接在这个网络里）
+docker network create npm_proxy
+
+# 1. 可选：配置首次启动的管理员初始密码
 cp .env.example .env
-# 编辑 .env 中的 PORT、ADMIN_PASSWORD（ADMIN_PASSWORD 留空则随机生成）
+# 编辑 .env 中的 ADMIN_PASSWORD（留空则随机生成）
 
 # 2. 构建并启动
 docker compose up -d --build
@@ -49,12 +52,14 @@ docker compose up -d --build
 # 3. 查看日志（随机初始密码会打印在日志里）
 docker compose logs -f tzpythoncenter
 
-# 4. 验证
-curl http://127.0.0.1:9000/api/health
+# 4. 验证（容器内自检；容器未映射宿主机端口，外部请走 NPM 代理域名）
+docker compose exec tzpythoncenter wget -qO- http://127.0.0.1:9000/api/health
 ```
 
-- 管理台：`http://服务器IP:9000/`，管理员 `admin`
-- 教师机上报地址：`http://服务器IP:9000/api/report`
+- 管理台：`http://<NPM 中配置的域名>/`，管理员 `admin`
+- 教师机上报地址：`http://<NPM 中配置的域名>/api/report`
+- 容器只 `expose` 9000，不映射宿主机端口。在 Nginx Proxy Manager 中新建 Proxy Host：Forward Hostname 填 `tzpythoncenter`，Forward Port 填 `9000`，并接入同一 `npm_proxy` 网络（`docker network create npm_proxy` 已提前创建）
+- 如需在本机绕过 NPM 直接调试，取消 `docker-compose.yml` 中 `ports` 的注释即可（默认只绑定 `127.0.0.1:${PORT:-9000}`）
 - 数据持久化在命名卷 `tzpythoncenter-data`（容器内 `/data`：`center.db`、`logs/`、备份、`initial_admin_password.txt`）
 - `ADMIN_PASSWORD` 只在首次启动（数据卷为空、尚无管理员）时生效；之后修改密码请登录管理台「系统设置」
 - 更新镜像：`docker compose up -d --build`；升级前建议在管理台备份数据库
