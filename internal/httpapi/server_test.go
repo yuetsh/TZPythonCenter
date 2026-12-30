@@ -215,6 +215,14 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 	if int(d["total"].(float64)) != 1 {
 		t.Fatalf("total = %v", d["total"])
 	}
+	st, out = env.adminJSON("GET", "/api/admin/submissions?school="+urlQueryEscape("测试学校"), nil)
+	if st != 200 || int(out["data"].(map[string]any)["total"].(float64)) != 1 {
+		t.Fatalf("filter by school unexpected: %d %v", st, out)
+	}
+	st, out = env.adminJSON("GET", "/api/admin/exams?school="+urlQueryEscape("测试学校"), nil)
+	if st != 200 || len(out["data"].([]any)) != 1 {
+		t.Fatalf("exams by school unexpected: %d %v", st, out)
+	}
 	items := d["items"].([]any)
 	rec := items[0].(map[string]any)
 	if rec["total_score"].(float64) != 40 || int(rec["revision"].(float64)) != 2 {
@@ -348,6 +356,10 @@ func TestAdminAuthAndTokens(t *testing.T) {
 	if st != 200 || out["data"].(map[string]any)["app_name"] != "test-center" {
 		t.Fatalf("info unexpected: %d %v", st, out)
 	}
+}
+
+func urlQueryEscape(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), " ", "%20")
 }
 
 func itoa(n int) string {

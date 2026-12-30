@@ -167,7 +167,7 @@
     tab: 'overview',
     rooms: [],
     exams: [],
-    filter: { room_id: '', exam_id: '', q: '', page: 1, page_size: 50 },
+    filter: { school: '', room_id: '', exam_id: '', q: '', page: 1, page_size: 50 },
     total: 0,
     items: [],
     tokens: []
@@ -377,6 +377,30 @@
   }
 
   // ---------- 成绩查询 ----------
+  function schoolOptionsHtml() {
+    var seen = {};
+    var list = [];
+    state.rooms.forEach(function (r) {
+      var sch = roomSchool(r);
+      if (sch && !seen[sch]) { seen[sch] = true; list.push(sch); }
+    });
+    list.sort();
+    return '<option value="">全部学校</option>' + list.map(function (sch) {
+      return '<option value="' + esc(sch) + '"' + (state.filter.school === sch ? ' selected' : '') + '>' + esc(sch) + '</option>';
+    }).join('');
+  }
+
+  function roomOptionsHtml() {
+    var rooms = state.rooms.filter(function (r) {
+      return !state.filter.school || roomSchool(r) === state.filter.school;
+    });
+    return '<option value="">全部机房</option>' + rooms.map(function (r) {
+      var label = state.filter.school ? roomName(r) : roomLabel(r);
+      return '<option value="' + esc(r.room_id) + '"' + (state.filter.room_id === r.room_id ? ' selected' : '') + '>' +
+        esc(label || r.room_id) + '（' + r.submission_count + '）</option>';
+    }).join('');
+  }
+
   async function loadSubmissionsTab() {
     var el = $('tab-submissions');
     try {
@@ -385,11 +409,8 @@
     } catch (e) { /* ignore */ }
     el.innerHTML = '<div class="card">' +
       '<div class="form-row">' +
-      '<div class="field"><label>机房</label><select id="fRoom"><option value="">全部机房</option>' +
-      state.rooms.map(function (r) {
-        return '<option value="' + esc(r.room_id) + '"' + (state.filter.room_id === r.room_id ? ' selected' : '') + '>' +
-          esc(roomLabel(r)) + '（' + r.submission_count + '）</option>';
-      }).join('') + '</select></div>' +
+      '<div class="field"><label>学校</label><select id="fSchool">' + schoolOptionsHtml() + '</select></div>' +
+      '<div class="field"><label>机房</label><select id="fRoom">' + roomOptionsHtml() + '</select></div>' +
       '<div class="field"><label>考试</label><select id="fExam"><option value="">全部考试</option></select></div>' +
       '<div class="field"><label>关键词</label><input type="search" id="fQ" placeholder="准考证号 / 姓名 / 班级" value="' + esc(state.filter.q) + '"></div>' +
       '<button class="btn" id="fQuery">查询</button>' +
@@ -402,6 +423,7 @@
       '</div>';
 
     $('fQuery').addEventListener('click', function () {
+      state.filter.school = $('fSchool').value;
       state.filter.room_id = $('fRoom').value;
       state.filter.exam_id = $('fExam').value;
       state.filter.q = $('fQ').value.trim();
@@ -409,11 +431,18 @@
       fetchSubmissions();
     });
     $('fReset').addEventListener('click', function () {
-      state.filter = { room_id: '', exam_id: '', q: '', page: 1, page_size: 50 };
+      state.filter = { school: '', room_id: '', exam_id: '', q: '', page: 1, page_size: 50 };
       loadSubmissionsTab();
     });
     $('fCsv').addEventListener('click', function () { downloadExport('csv'); });
     $('fJson').addEventListener('click', function () { downloadExport('json'); });
+    $('fSchool').addEventListener('change', function () {
+      state.filter.school = $('fSchool').value;
+      state.filter.room_id = '';
+      state.filter.exam_id = '';
+      $('fRoom').innerHTML = roomOptionsHtml();
+      refreshExamSelect();
+    });
     $('fRoom').addEventListener('change', function () {
       state.filter.room_id = $('fRoom').value;
       state.filter.exam_id = '';
@@ -427,14 +456,17 @@
     var sel = $('fExam');
     if (!sel) return;
     try {
-      var url = '/api/admin/exams' + (state.filter.room_id ? '?room_id=' + encodeURIComponent(state.filter.room_id) : '');
+      var params = new URLSearchParams();
+      if (state.filter.school) params.set('school', state.filter.school);
+      if (state.filter.room_id) params.set('room_id', state.filter.room_id);
+      var url = '/api/admin/exams' + (params.toString() ? '?' + params.toString() : '');
       var list = await api('GET', url);
       state.exams = list || [];
     } catch (e) { state.exams = []; }
     var html = '<option value="">全部考试</option>';
     state.exams.forEach(function (e) {
       var label = e.exam_title ? (e.exam_title + '（' + e.exam_id + '）') : e.exam_id;
-      if (state.filter.room_id === '' && e.room_id) label = roomLabel(e) + ' / ' + label;
+      if (state.filter.room_id === '' && e.room_id) label = (state.filter.school ? roomName(e) : roomLabel(e)) + ' / ' + label;
       html += '<option value="' + esc(e.exam_id) + '"' + (state.filter.exam_id === e.exam_id ? ' selected' : '') + '>' +
         esc(label) + '（' + e.submission_count + '）</option>';
     });
@@ -446,6 +478,7 @@
     if (!box) return;
     box.innerHTML = '<div class="empty">加载中…</div>';
     var params = new URLSearchParams();
+    if (state.filter.school) params.set('school', state.filter.school);
     if (state.filter.room_id) params.set('room_id', state.filter.room_id);
     if (state.filter.exam_id) params.set('exam_id', state.filter.exam_id);
     if (state.filter.q) params.set('q', state.filter.q);
@@ -501,6 +534,7 @@
 
   function downloadExport(kind) {
     var params = new URLSearchParams();
+    if (state.filter.school) params.set('school', state.filter.school);
     if (state.filter.room_id) params.set('room_id', state.filter.room_id);
     if (state.filter.exam_id) params.set('exam_id', state.filter.exam_id);
     if (state.filter.q) params.set('q', state.filter.q);

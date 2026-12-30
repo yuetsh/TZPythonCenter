@@ -388,7 +388,7 @@ func (s *Server) adminRooms(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminExams(w http.ResponseWriter, r *http.Request) {
-	exams, err := s.svc.ListExams(r.URL.Query().Get("room_id"))
+	exams, err := s.svc.ListExams(r.URL.Query().Get("school"), r.URL.Query().Get("room_id"))
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -401,7 +401,7 @@ func parseFilter(r *http.Request) service.SubmissionFilter {
 	page, _ := strconv.Atoi(q.Get("page"))
 	pageSize, _ := strconv.Atoi(q.Get("page_size"))
 	return service.SubmissionFilter{
-		RoomID: q.Get("room_id"), ExamID: q.Get("exam_id"), Q: q.Get("q"),
+		School: q.Get("school"), RoomID: q.Get("room_id"), ExamID: q.Get("exam_id"), Q: q.Get("q"),
 		Page: page, PageSize: pageSize,
 	}
 }

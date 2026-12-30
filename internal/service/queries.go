@@ -56,6 +56,7 @@ type SubmissionDetail struct {
 }
 
 type SubmissionFilter struct {
+	School   string
 	RoomID   string
 	ExamID   string
 	Q        string
@@ -114,13 +115,21 @@ func (s *Service) ListRooms() ([]RoomInfo, error) {
 	return out, rows.Err()
 }
 
-func (s *Service) ListExams(roomID string) ([]ExamInfo, error) {
+func (s *Service) ListExams(school, roomID string) ([]ExamInfo, error) {
 	q := `SELECT room_id, COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), exam_id, COALESCE(MAX(exam_title),''), COUNT(*), MAX(last_received_at)
 		FROM submissions`
+	var conds []string
 	var args []any
+	if strings.TrimSpace(school) != "" {
+		conds = append(conds, `school=?`)
+		args = append(args, strings.TrimSpace(school))
+	}
 	if strings.TrimSpace(roomID) != "" {
-		q += ` WHERE room_id=?`
+		conds = append(conds, `room_id=?`)
 		args = append(args, strings.TrimSpace(roomID))
+	}
+	if len(conds) > 0 {
+		q += ` WHERE ` + strings.Join(conds, ` AND `)
 	}
 	q += ` GROUP BY room_id, exam_id ORDER BY COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), room_id, exam_id`
 	rows, err := s.db.Query(q, args...)
@@ -140,6 +149,7 @@ func (s *Service) ListExams(roomID string) ([]ExamInfo, error) {
 }
 
 func normalizeFilter(f SubmissionFilter) SubmissionFilter {
+	f.School = strings.TrimSpace(f.School)
 	f.RoomID = strings.TrimSpace(f.RoomID)
 	f.ExamID = strings.TrimSpace(f.ExamID)
 	f.Q = strings.TrimSpace(f.Q)
@@ -158,6 +168,10 @@ func normalizeFilter(f SubmissionFilter) SubmissionFilter {
 func (s *Service) buildSubmissionWhere(f SubmissionFilter) (string, []any) {
 	var conds []string
 	var args []any
+	if f.School != "" {
+		conds = append(conds, `school=?`)
+		args = append(args, f.School)
+	}
 	if f.RoomID != "" {
 		conds = append(conds, `room_id=?`)
 		args = append(args, f.RoomID)
