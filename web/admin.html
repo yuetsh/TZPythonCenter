@@ -76,6 +76,7 @@
   th { color: var(--muted); font-weight: 600; background: #f8fafc; white-space: nowrap; }
   tbody tr:hover { background: #f8fafc; }
   td.nowrap, th.nowrap { white-space: nowrap; }
+  tr td.school-cell { background: #f8fafc; border-right: 1px solid var(--line); vertical-align: top; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
   .break { word-break: break-all; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
@@ -340,9 +341,27 @@
       html += '<div class="card"><h2>各学校机房汇总</h2><div class="table-wrap"><table><thead><tr>' +
         '<th>学校</th><th>机房</th><th>提交记录数</th><th>考试数</th><th>最近上报时间</th></tr></thead><tbody>';
       if (!state.rooms.length) html += '<tr><td colspan="5" class="empty">暂无上报数据</td></tr>';
+      var groups = [];
+      var groupMap = {};
       state.rooms.forEach(function (r) {
-        html += '<tr><td>' + esc(roomSchool(r) || '—') + '</td><td>' + esc(roomName(r) || '—') + '</td><td>' + r.submission_count + '</td><td>' + r.exam_count +
-          '</td><td>' + esc(fmtTime(r.last_received_at)) + '</td></tr>';
+        var sch = roomSchool(r) || '未填写学校';
+        if (!groupMap[sch]) {
+          groupMap[sch] = { school: sch, rooms: [] };
+          groups.push(groupMap[sch]);
+        }
+        groupMap[sch].rooms.push(r);
+      });
+      groups.sort(function (a, b) { return a.school.localeCompare(b.school, 'zh-CN'); });
+      groups.forEach(function (g) {
+        g.rooms.sort(function (a, b) { return (roomName(a) || '').localeCompare(roomName(b) || '', 'zh-CN'); });
+        g.rooms.forEach(function (r, idx) {
+          html += '<tr>';
+          if (idx === 0) {
+            html += '<td class="school-cell" rowspan="' + g.rooms.length + '"><b>' + esc(g.school) + '</b></td>';
+          }
+          html += '<td>' + esc(roomName(r) || '—') + '</td><td>' + r.submission_count + '</td><td>' + r.exam_count +
+            '</td><td>' + esc(fmtTime(r.last_received_at)) + '</td></tr>';
+        });
       });
       html += '</tbody></table></div></div>';
 
