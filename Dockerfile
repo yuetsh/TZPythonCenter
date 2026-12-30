@@ -8,12 +8,15 @@ ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOPROXY=https://goproxy.cn,direct
 
-# 先拉取依赖，充分利用 Docker 层缓存
+# 先拉取依赖；使用 BuildKit 缓存挂载，跨构建复用模块缓存与编译产物
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
 COPY . .
-RUN go build -trimpath -ldflags "-s -w" -o /out/tzpythoncenter ./cmd/tzpythoncenter
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags "-s -w" -o /out/tzpythoncenter ./cmd/tzpythoncenter
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20
