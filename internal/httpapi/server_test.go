@@ -374,3 +374,33 @@ func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestClearAllData(t *testing.T) {
+	env := setup(t)
+	tok, err := env.svc.CreateToken("测试学校", "1号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35))
+	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusOK {
+		t.Fatalf("ingest status = %d %v", st, out)
+	}
+	env.login()
+	if st, _ := env.adminJSON("POST", "/api/admin/clear-data", map[string]string{"confirm": "wrong"}); st != http.StatusBadRequest {
+		t.Fatalf("wrong confirm status = %d, want 400", st)
+	}
+	st, out := env.adminJSON("POST", "/api/admin/clear-data", map[string]string{"confirm": "DELETE_ALL"})
+	if st != http.StatusOK {
+		t.Fatalf("clear status = %d %v", st, out)
+	}
+	data := out["data"].(map[string]any)
+	if int(data["submissions"].(float64)) != 1 || int(data["batches"].(float64)) != 1 || int(data["tokens"].(float64)) != 1 {
+		t.Fatalf("clear result unexpected: %v", data)
+	}
+	if n, _ := env.svc.ListTokens(); len(n) != 0 {
+		t.Fatalf("tokens not cleared")
+	}
+	if rooms, _ := env.svc.ListRooms(); len(rooms) != 0 {
+		t.Fatalf("submissions not cleared")
+	}
+}

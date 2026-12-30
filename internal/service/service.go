@@ -90,3 +90,43 @@ func fmtScore(p *float64) string {
 }
 
 var errNotFound = errors.New("not found")
+
+// ClearResult 清空数据后返回各表删除的记录数。
+type ClearResult struct {
+	Submissions int64 `json:"submissions"`
+	Batches     int64 `json:"batches"`
+	Tokens      int64 `json:"tokens"`
+}
+
+// ClearAllData 删除所有上报数据、批次日志和学校机房上报码（保留管理员账号）。
+func (s *Service) ClearAllData() (ClearResult, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ClearResult{}, err
+	}
+	defer tx.Rollback()
+	var res ClearResult
+	if res.Submissions, err = deleteCount(tx, `DELETE FROM submissions`); err != nil {
+		return ClearResult{}, err
+	}
+	if res.Batches, err = deleteCount(tx, `DELETE FROM report_batches`); err != nil {
+		return ClearResult{}, err
+	}
+	if res.Tokens, err = deleteCount(tx, `DELETE FROM report_tokens`); err != nil {
+		return ClearResult{}, err
+	}
+	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens')`)
+	if err := tx.Commit(); err != nil {
+		return ClearResult{}, err
+	}
+	return res, nil
+}
+
+func deleteCount(tx *sql.Tx, query string) (int64, error) {
+	r, err := tx.Exec(query)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	return n, nil
+}

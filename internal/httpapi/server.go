@@ -89,6 +89,7 @@ func (s *Server) routes() {
 			r.Put("/tokens/{id}", s.adminUpdateToken)
 			r.Delete("/tokens/{id}", s.adminDeleteToken)
 			r.Post("/backup", s.adminBackup)
+			r.Post("/clear-data", s.adminClearData)
 		})
 	})
 
@@ -537,6 +538,26 @@ func (s *Server) adminDeleteToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, nil)
+}
+
+func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := readJSON(r, 1<<20, &req); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Confirm) != "DELETE_ALL" {
+		fail(w, http.StatusBadRequest, 40001, "确认口令不正确")
+		return
+	}
+	res, err := s.svc.ClearAllData()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, res)
 }
 
 func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {

@@ -59,6 +59,9 @@
   .btn.secondary:hover { background: #f8fafc; }
   .btn.danger { background: #fff; color: var(--danger); border-color: #fecaca; }
   .btn.danger:hover { background: #fef2f2; }
+  .btn.danger-solid { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .btn.danger-solid:hover { background: #b91c1c; }
+  .btn.danger-solid:disabled { opacity: .5; cursor: not-allowed; }
   .btn.small { padding: 4px 9px; font-size: 12px; }
 
   .form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
@@ -793,6 +796,10 @@
       '<button class="btn secondary" id="backupBtn">立即备份</button>' +
       '<div id="backupResult" class="hint" style="margin-top:10px"></div>' +
       '</div>' +
+      '<div class="card" style="border-color: #fecaca"><h2 style="color: var(--danger)">危险操作</h2>' +
+      '<div class="hint" style="margin-bottom:12px">删除所有上报成绩、上报批次日志以及学校与机房上报码。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。</div>' +
+      '<button class="btn danger-solid" id="clearDataBtn">删除所有数据</button>' +
+      '</div>' +
       '<div class="card"><h2>关于</h2>' +
       '<div class="hint">' + esc(me.app_name || 'Python技能测试数据中心') + ' v' + esc(me.version || '') +
       '<br>数据上报接口：<span class="mono">POST /api/report</span>（兼容 <span class="mono">/api/v1/report</span>）' +
@@ -817,6 +824,38 @@
         $('backupResult').textContent = '已备份到：' + r.path;
         toast('备份成功');
       } catch (e) { toast(e.message, true); }
+    });
+    $('clearDataBtn').addEventListener('click', openClearDataModal);
+  }
+
+  function openClearDataModal() {
+    $('modalRoot').innerHTML = '<div class="modal-mask" id="clearMask"><div class="modal" style="max-width:520px">' +
+      '<div class="modal-head"><h2 style="color: var(--danger)">删除所有数据</h2><button class="btn secondary small" id="closeClear">关闭</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="hint" style="margin-bottom:12px">将永久删除全部上报成绩、上报批次日志和学校与机房上报码，管理员账号不受影响。此操作不可恢复，建议先到「数据库备份」备份。</div>' +
+      '<div class="field" style="margin-bottom:14px"><label>请输入「删除所有数据」以确认</label>' +
+      '<input type="text" class="w-full" id="clearConfirm" autocomplete="off" placeholder="删除所有数据"></div>' +
+      '<button class="btn danger-solid" id="clearConfirmBtn" disabled>确认删除所有数据</button>' +
+      '</div></div></div>';
+    var mask = $('clearMask');
+    $('closeClear').addEventListener('click', closeModal);
+    mask.addEventListener('click', function (ev) { if (ev.target === mask) closeModal(); });
+    $('clearConfirm').addEventListener('input', function () {
+      $('clearConfirmBtn').disabled = $('clearConfirm').value.trim() !== '删除所有数据';
+    });
+    $('clearConfirmBtn').addEventListener('click', async function () {
+      var btn = $('clearConfirmBtn');
+      btn.disabled = true;
+      btn.textContent = '删除中…';
+      try {
+        var r = await api('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' });
+        closeModal();
+        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、上报码 ' + r.tokens + ' 个）');
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '确认删除所有数据';
+        toast(e.message, true);
+      }
     });
   }
 
