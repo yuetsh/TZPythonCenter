@@ -68,6 +68,7 @@ func (s *Server) routes() {
 	r.Post("/api/report", s.handleReport)
 	r.Post("/api/v1/report", s.handleReport)
 	r.Get("/api/health", s.health)
+	r.Get("/api/directory", s.directory)
 
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Post("/login", s.adminLogin)
@@ -263,6 +264,16 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{"status": "ok", "app": s.appName, "version": s.svc.Version()})
+}
+
+// directory 是公开只读接口：返回数据中心已登记的学校与机房，供教师机拉取填充上报配置。
+func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
+	d, err := s.svc.Directory()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, d)
 }
 
 // ---------- 管理端 ----------
