@@ -670,25 +670,23 @@
   function renderTokens() {
     var el = $('tab-tokens');
     var html = '<div class="card"><h2>添加学校机房</h2>' +
-      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称、教师姓名</b>即可直接上报，无需上报码；首次上报时中心会自动在此登记该学校机房。下面的「生成上报码」为可选项，保留用于兼容旧版本教师机或需要令牌鉴权的场景。</div>' +
+      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称、教师姓名</b>即可直接上报，首次上报时中心会自动登记该学校机房。也可以在这里提前添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
       '<div class="form-row">' +
       '<div class="field"><label>学校</label><input type="text" id="tokSchool" placeholder="如：台州市第一职业技术学校"></div>' +
       '<div class="field"><label>机房</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
-      '<button class="btn" id="tokCreate">生成上报码</button>' +
+      '<button class="btn" id="tokCreate">添加机房</button>' +
       '</div></div>' +
       '<div class="card"><h2>学校机房列表</h2>' +
       (state.tokens.length ? '<div class="table-wrap"><table><thead><tr>' +
-        '<th>学校</th><th>机房</th><th>机房上报码</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
+        '<th>学校</th><th>机房</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
         '</tr></thead><tbody>' +
         state.tokens.map(function (t) {
           var school = t.school || '—';
           var name = t.room_name || t.room_id || t.name || '—';
           return '<tr><td>' + esc(school) + '</td><td>' + esc(name) + '</td>' +
-            '<td class="mono break" style="max-width:360px">' + esc(t.token) + '</td>' +
             '<td class="nowrap">' + esc(fmtTime(t.last_used_at)) + '</td>' +
             '<td class="nowrap">' + esc(fmtTime(t.created_at)) + '</td>' +
-            '<td><button class="btn secondary small" data-copy="' + esc(t.token) + '">复制上报码</button> ' +
-            '<button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
+            '<td><button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
             '<button class="btn danger small" data-del="' + t.id + '">删除</button></td></tr>';
         }).join('') +
         '</tbody></table></div>' : '<div class="empty">尚未添加学校机房</div>') +
@@ -705,12 +703,9 @@
           school: school,
           room_name: roomName
         });
-        toast('已添加上报机房');
+        toast('已添加机房');
         loadTokens();
       } catch (e) { toast(e.message, true); }
-    });
-    el.querySelectorAll('button[data-copy]').forEach(function (btn) {
-      btn.addEventListener('click', function () { copyText(btn.dataset.copy); });
     });
     el.querySelectorAll('button[data-edit]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -735,7 +730,7 @@
       '<div class="modal-body">' +
       '<div class="field" style="margin-bottom:12px"><label>学校</label><input type="text" class="w-full" id="editSchool" value="' + esc(school) + '"></div>' +
       '<div class="field" style="margin-bottom:16px"><label>机房</label><input type="text" class="w-full" id="editRoom" value="' + esc(room) + '"></div>' +
-      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该机房历史上报数据的学校和机房名称，上报码保持不变。</div>' +
+      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该机房历史上报数据的学校和机房名称。</div>' +
       '<button class="btn" id="saveEdit">保存</button>' +
       '</div></div></div>';
     var mask = $('editMask');
@@ -779,7 +774,7 @@
     var reportUrl = window.location.origin + '/api/report';
     $('tab-settings').innerHTML =
       '<div class="card"><h2>上报地址</h2>' +
-      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址，并粘贴「学校与机房」页面中该机房的机房上报码。</div>' +
+      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址以及学校名称、机房名称、教师姓名即可上报，无需上报码。</div>' +
       '<div class="form-row">' +
       '<div class="field" style="flex:1"><label>API 上报地址</label>' +
       '<input type="text" class="mono" id="reportUrl" readonly value="' + esc(reportUrl) + '"></div>' +
@@ -798,7 +793,7 @@
       '<div id="backupResult" class="hint" style="margin-top:10px"></div>' +
       '</div>' +
       '<div class="card" style="border-color: #fecaca"><h2 style="color: var(--danger)">危险操作</h2>' +
-      '<div class="hint" style="margin-bottom:12px">删除所有上报成绩、上报批次日志以及学校与机房上报码。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。</div>' +
+      '<div class="hint" style="margin-bottom:12px">删除所有上报成绩、上报批次日志以及学校与机房登记信息。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。</div>' +
       '<button class="btn danger-solid" id="clearDataBtn">删除所有数据</button>' +
       '</div>' +
       '<div class="card"><h2>关于</h2>' +
@@ -833,7 +828,7 @@
     $('modalRoot').innerHTML = '<div class="modal-mask" id="clearMask"><div class="modal" style="max-width:520px">' +
       '<div class="modal-head"><h2 style="color: var(--danger)">删除所有数据</h2><button class="btn secondary small" id="closeClear">关闭</button></div>' +
       '<div class="modal-body">' +
-      '<div class="hint" style="margin-bottom:12px">将永久删除全部上报成绩、上报批次日志和学校与机房上报码，管理员账号不受影响。此操作不可恢复，建议先到「数据库备份」备份。</div>' +
+      '<div class="hint" style="margin-bottom:12px">将永久删除全部上报成绩、上报批次日志和学校与机房登记信息，管理员账号不受影响。此操作不可恢复，建议先到「数据库备份」备份。</div>' +
       '<div class="field" style="margin-bottom:14px"><label>请输入「删除所有数据」以确认</label>' +
       '<input type="text" class="w-full" id="clearConfirm" autocomplete="off" placeholder="删除所有数据"></div>' +
       '<button class="btn danger-solid" id="clearConfirmBtn" disabled>确认删除所有数据</button>' +
@@ -851,7 +846,7 @@
       try {
         var r = await api('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' });
         closeModal();
-        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、上报码 ' + r.tokens + ' 个）');
+        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、机房 ' + r.tokens + ' 个）');
       } catch (e) {
         btn.disabled = false;
         btn.textContent = '确认删除所有数据';
