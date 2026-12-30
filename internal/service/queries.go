@@ -1,0 +1,269 @@
+package service
+
+import (
+	"database/sql"
+	"encoding/json"
+	"strings"
+
+	"tzpythoncenter/internal/model"
+)
+
+type RoomInfo struct {
+	RoomID        string `json:"room_id"`
+	SubmissionCnt int    `json:"submission_count"`
+	ExamCnt       int    `json:"exam_count"`
+	LastReceived  string `json:"last_received_at"`
+}
+
+type ExamInfo struct {
+	RoomID        string `json:"room_id"`
+	ExamID        string `json:"exam_id"`
+	ExamTitle     string `json:"exam_title"`
+	SubmissionCnt int    `json:"submission_count"`
+	LastReceived  string `json:"last_received_at"`
+}
+
+type SubmissionSummary struct {
+	ID              int64    `json:"id"`
+	RoomID          string   `json:"room_id"`
+	ExamID          string   `json:"exam_id"`
+	ExamTitle       string   `json:"exam_title"`
+	ExamNo          string   `json:"exam_no"`
+	Name            string   `json:"name"`
+	ClassName       string   `json:"class_name"`
+	TotalScore      *float64 `json:"total_score"`
+	Revision        int      `json:"revision"`
+	SubmittedAt     string   `json:"submitted_at"`
+	UpdatedAt       string   `json:"updated_at"`
+	FirstReceivedAt string   `json:"first_received_at"`
+	LastReceivedAt  string   `json:"last_received_at"`
+	LastBatchID     string   `json:"last_batch_id"`
+}
+
+type SubmissionDetail struct {
+	SubmissionSummary
+	ClientUUID string                     `json:"client_uuid"`
+	IP         string                     `json:"ip"`
+	UA         string                     `json:"ua"`
+	Answers    map[string]json.RawMessage `json:"answers"`
+	Scores     []model.ReportScore        `json:"scores"`
+}
+
+type SubmissionFilter struct {
+	RoomID   string
+	ExamID   string
+	Q        string
+	Page     int
+	PageSize int
+}
+
+type Info struct {
+	AppName       string     `json:"app_name"`
+	Version       string     `json:"version"`
+	Rooms         int        `json:"rooms"`
+	Exams         int        `json:"exams"`
+	Submissions   int        `json:"submissions"`
+	Batches       int        `json:"batches"`
+	Tokens        int        `json:"tokens"`
+	LastReportAt  string     `json:"last_report_at"`
+	RecentBatches []BatchLog `json:"recent_batches"`
+}
+
+func (s *Service) Info(appName string) (Info, error) {
+	info := Info{AppName: appName, Version: s.version}
+	count := func(q string) int {
+		var n int
+		_ = s.db.QueryRow(q).Scan(&n)
+		return n
+	}
+	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT room_id) FROM submissions`).Scan(&info.Rooms)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT room_id, exam_id FROM submissions)`).Scan(&info.Exams)
+	info.Submissions = count(`SELECT COUNT(*) FROM submissions`)
+	info.Batches = count(`SELECT COUNT(*) FROM report_batches`)
+	info.Tokens = count(`SELECT COUNT(*) FROM report_tokens`)
+	_ = s.db.QueryRow(`SELECT COALESCE(MAX(created_at),'') FROM report_batches WHERE status='ok'`).Scan(&info.LastReportAt)
+	recent, err := s.ListBatches(10)
+	if err != nil {
+		return info, err
+	}
+	info.RecentBatches = recent
+	return info, nil
+}
+
+func (s *Service) ListRooms() ([]RoomInfo, error) {
+	rows, err := s.db.Query(`SELECT room_id, COUNT(*), COUNT(DISTINCT exam_id), MAX(last_received_at)
+		FROM submissions GROUP BY room_id ORDER BY room_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoomInfo, 0)
+	for rows.Next() {
+		var r RoomInfo
+		if err := rows.Scan(&r.RoomID, &r.SubmissionCnt, &r.ExamCnt, &r.LastReceived); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) ListExams(roomID string) ([]ExamInfo, error) {
+	q := `SELECT room_id, exam_id, COALESCE(MAX(exam_title),''), COUNT(*), MAX(last_received_at)
+		FROM submissions`
+	var args []any
+	if strings.TrimSpace(roomID) != "" {
+		q += ` WHERE room_id=?`
+		args = append(args, strings.TrimSpace(roomID))
+	}
+	q += ` GROUP BY room_id, exam_id ORDER BY room_id, exam_id`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ExamInfo, 0)
+	for rows.Next() {
+		var e ExamInfo
+		if err := rows.Scan(&e.RoomID, &e.ExamID, &e.ExamTitle, &e.SubmissionCnt, &e.LastReceived); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func normalizeFilter(f SubmissionFilter) SubmissionFilter {
+	f.RoomID = strings.TrimSpace(f.RoomID)
+	f.ExamID = strings.TrimSpace(f.ExamID)
+	f.Q = strings.TrimSpace(f.Q)
+	if f.Page < 1 {
+		f.Page = 1
+	}
+	if f.PageSize <= 0 {
+		f.PageSize = 50
+	}
+	if f.PageSize > 500 {
+		f.PageSize = 500
+	}
+	return f
+}
+
+func (s *Service) buildSubmissionWhere(f SubmissionFilter) (string, []any) {
+	var conds []string
+	var args []any
+	if f.RoomID != "" {
+		conds = append(conds, `room_id=?`)
+		args = append(args, f.RoomID)
+	}
+	if f.ExamID != "" {
+		conds = append(conds, `exam_id=?`)
+		args = append(args, f.ExamID)
+	}
+	if f.Q != "" {
+		like := "%" + f.Q + "%"
+		conds = append(conds, `(exam_no LIKE ? OR name LIKE ? OR class_name LIKE ?)`)
+		args = append(args, like, like, like)
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int, error) {
+	f = normalizeFilter(f)
+	where, args := s.buildSubmissionWhere(f)
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	q := `SELECT id, room_id, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id
+		FROM submissions` + where + ` ORDER BY room_id, exam_id, exam_no LIMIT ? OFFSET ?`
+	args = append(args, f.PageSize, (f.Page-1)*f.PageSize)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]SubmissionSummary, 0)
+	for rows.Next() {
+		var r SubmissionSummary
+		var total sql.NullFloat64
+		if err := rows.Scan(&r.ID, &r.RoomID, &r.ExamID, &r.ExamTitle, &r.ExamNo, &r.Name, &r.ClassName,
+			&total, &r.Revision, &r.SubmittedAt, &r.UpdatedAt, &r.FirstReceivedAt, &r.LastReceivedAt, &r.LastBatchID); err != nil {
+			return nil, 0, err
+		}
+		if total.Valid {
+			v := total.Float64
+			r.TotalScore = &v
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
+	var d SubmissionDetail
+	var total sql.NullFloat64
+	var answersJSON, scoresJSON string
+	err := s.db.QueryRow(`SELECT id, room_id, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
+		client_uuid, ip, ua, answers_json, scores_json
+		FROM submissions WHERE id=?`, id).Scan(
+		&d.ID, &d.RoomID, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+		&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
+		&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON)
+	if err == sql.ErrNoRows {
+		return nil, notFound("记录不存在")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if total.Valid {
+		v := total.Float64
+		d.TotalScore = &v
+	}
+	d.Answers = map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
+	d.Scores = []model.ReportScore{}
+	_ = json.Unmarshal([]byte(scoresJSON), &d.Scores)
+	return &d, nil
+}
+
+// loadExportRows 取出符合筛选条件的全部记录（不分页），按机房、考试、准考证号排序。
+func (s *Service) loadExportRows(f SubmissionFilter) ([]SubmissionDetail, error) {
+	f = normalizeFilter(f)
+	where, args := s.buildSubmissionWhere(f)
+	q := `SELECT id, room_id, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
+		client_uuid, ip, ua, answers_json, scores_json
+		FROM submissions` + where + ` ORDER BY room_id, exam_id, exam_no`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SubmissionDetail
+	for rows.Next() {
+		var d SubmissionDetail
+		var total sql.NullFloat64
+		var answersJSON, scoresJSON string
+		if err := rows.Scan(&d.ID, &d.RoomID, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+			&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
+			&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON); err != nil {
+			return nil, err
+		}
+		if total.Valid {
+			v := total.Float64
+			d.TotalScore = &v
+		}
+		d.Answers = map[string]json.RawMessage{}
+		_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
+		d.Scores = []model.ReportScore{}
+		_ = json.Unmarshal([]byte(scoresJSON), &d.Scores)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

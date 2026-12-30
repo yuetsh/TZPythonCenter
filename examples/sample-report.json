@@ -1,0 +1,31 @@
+{
+  "room_id": "room-1",
+  "exam_id": "e_demo_001",
+  "batch_id": "11111111-2222-4333-8444-555555555555",
+  "records": [
+    {
+      "client_uuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      "revision": 1,
+      "exam_no": "20260001",
+      "name": "张三",
+      "class_name": "计算机1班",
+      "room_id": "room-1",
+      "exam_id": "e_demo_001",
+      "exam_title": "第一次模拟测试",
+      "submitted_at": "2026-12-30T02:00:00Z",
+      "updated_at": "2026-12-30T02:05:00Z",
+      "ip": "192.168.1.20",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/109.0.0.0 Safari/537.36",
+      "answers": {
+        "q1": {"choice": "B"},
+        "q5": {"code": "print(int(input()) * 2)\n"}
+      },
+      "scores": [
+        {"question_id": "q1", "qtype": "single", "max_score": 5, "score": 5, "source": "objective"},
+        {"question_id": "q5", "qtype": "program", "max_score": 30, "score": 25, "source": "human",
+         "run_status": "success", "stdout": "42\n", "stderr": "", "comment": "基本正确"}
+      ],
+      "total_score": 30
+    }
+  ]
+}

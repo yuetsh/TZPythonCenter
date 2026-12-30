@@ -1,0 +1,30 @@
+services:
+  tzpythoncenter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tzpythoncenter:latest
+    container_name: tzpythoncenter
+    restart: unless-stopped
+    ports:
+      # 宿主机端口:容器端口（容器内固定监听 9000）
+      - "${PORT:-9000}:9000"
+    environment:
+      TZ: Asia/Shanghai
+      # 仅首次启动（数据卷为空）时生效；不设置则随机生成并打印在日志中
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+    volumes:
+      # 使用命名卷持久化数据（center.db、logs、备份、初始密码文件）
+      - tzpythoncenter-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  tzpythoncenter-data:

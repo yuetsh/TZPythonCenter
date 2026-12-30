@@ -1,0 +1,210 @@
+# 台州市中职Python技能测试数据中心（tzpythoncenter）
+
+接收各机房教师机端（tzpython）上报的考试成绩数据，集中存储、去重汇总，并通过内嵌 Web 管理台查询与导出。
+
+- 单文件 Go + SQLite（纯 Go 驱动，无 CGO），可运行在 Windows / Linux
+- 内嵌管理界面（无需 Node 构建，无外网依赖）
+- 与 `tzpython/docs/api.md §4 数据上报契约` 完全兼容
+- 服务器不要求兼容 Win7，使用 Go 1.27.5 构建（`go.mod` 声明 `go 1.27.5`）
+
+## 快速开始
+
+```bash
+# 构建（需要 Go 工具链，本机 go 1.27.5 已验证通过）
+./build.sh
+
+# 直接运行（Linux 示例）
+./dist/tzpythoncenter-local --data-dir ./data --listen :9000
+```
+
+首次启动会创建管理员 `admin`：
+
+- 指定初始密码：`--admin-password 你的密码`
+- 不指定则随机生成，打印在控制台并写入数据目录下 `initial_admin_password.txt`
+
+启动后浏览器打开 `http://服务器IP:9000/`，用 `admin` 和初始密码登录。登录后建议先在「系统设置」修改密码。
+
+常用参数：
+
+```
+tzpythoncenter --data-dir D:\centerdata   # 数据目录（默认 %LOCALAPPDATA%\tzpythoncenter 或 ~/.cache/tzpythoncenter）
+tzpythoncenter --listen :9000             # 监听地址，默认 :9000
+tzpythoncenter --admin-password 初始密码  # 仅首次启动（无管理员时）生效
+tzpythoncenter --reset-admin              # 重置 admin 为随机密码并退出（写入 initial_admin_password.txt）
+tzpythoncenter --version
+```
+
+## Docker / Docker Compose 部署
+
+仓库提供 `Dockerfile`、`docker-compose.yml` 与 `.env.example`，多阶段构建出基于 Alpine 的非 root 运行镜像（纯静态二进制，无需 CGO）。
+
+```bash
+# 1. 可选：配置端口与首次启动的管理员初始密码
+cp .env.example .env
+# 编辑 .env 中的 PORT、ADMIN_PASSWORD（ADMIN_PASSWORD 留空则随机生成）
+
+# 2. 构建并启动
+docker compose up -d --build
+
+# 3. 查看日志（随机初始密码会打印在日志里）
+docker compose logs -f tzpythoncenter
+
+# 4. 验证
+curl http://127.0.0.1:9000/api/health
+```
+
+- 管理台：`http://服务器IP:9000/`，管理员 `admin`
+- 教师机上报地址：`http://服务器IP:9000/api/report`
+- 数据持久化在命名卷 `tzpythoncenter-data`（容器内 `/data`：`center.db`、`logs/`、备份、`initial_admin_password.txt`）
+- `ADMIN_PASSWORD` 只在首次启动（数据卷为空、尚无管理员）时生效；之后修改密码请登录管理台「系统设置」
+- 更新镜像：`docker compose up -d --build`；升级前建议在管理台备份数据库
+- 若想改用宿主机目录挂载，把 volumes 改为 `./data:/data`，并确保该目录属主为容器用户 UID/GID `10001:10001`
+
+停止 / 删除：
+
+```bash
+docker compose down          # 停止并删除容器，保留数据卷
+docker compose down -v       # 连同数据卷一起删除（⚠️ 会清空所有数据）
+```
+
+重置管理员密码（在数据卷中写入新的随机密码）：
+
+```bash
+docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在命令输出中
+```
+
+## 与教师机对接
+
+1. 登录中心管理台 →「上报令牌」→ 创建令牌：
+   - 可绑定机房 ID（如 `room-01`，之后该令牌只能上报该机房的数据）；留空则不限制
+   - 复制生成的令牌
+2. 在教师机管理台「AI 与上报 → 上报配置」中填写：
+   - 上报地址：`http://中心服务器IP:9000/api/report`
+   - 令牌：上一步复制的令牌
+   - 机房 ID：与令牌绑定时一致（不绑定可任意填写）
+   - 上报时机：`after_grading`（阅卷完成后上报，默认）或 `on_submit`（提交即上报）
+3. 教师机每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。
+
+### 上报接口
+
+```
+POST /api/report            （兼容 POST /api/v1/report）
+Content-Type: application/json
+Authorization: Bearer <token>
+X-Room-Id: <room_id>
+X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时校验）
+```
+
+请求体（与教师机 `ReportBatch` 一致）：
+
+```json
+{
+  "room_id": "room-1",
+  "exam_id": "e_xxx",
+  "batch_id": "uuid",
+  "records": [
+    {
+      "client_uuid": "uuid",
+      "revision": 1,
+      "exam_no": "20260001",
+      "name": "张三",
+      "class_name": "计算机1班",
+      "room_id": "room-1",
+      "exam_id": "e_xxx",
+      "exam_title": "第一次模拟测试",
+      "submitted_at": "2026-12-30T02:00:00Z",
+      "updated_at": "2026-12-30T02:05:00Z",
+      "ip": "192.168.1.20",
+      "ua": "...",
+      "answers": {"q1": {"choice": "B"}, "q5": {"code": "..."}},
+      "scores": [
+        {"question_id": "q1", "qtype": "single", "max_score": 5, "score": 5, "source": "objective"},
+        {"question_id": "q5", "qtype": "program", "max_score": 30, "score": 25, "source": "human",
+         "run_status": "success", "stdout": "42\n", "stderr": "", "comment": "...", "model": ""}
+      ],
+      "total_score": 30
+    }
+  ]
+}
+```
+
+成功响应（HTTP 200）：
+
+```json
+{"code":0,"message":"ok","data":{"batch_id":"...","received":1,"inserted":1,"updated":0,"ignored":0}}
+```
+
+错误响应示例：`401` 令牌缺失/无效/签名错误，`403` 令牌与机房不匹配，`400` 请求格式或字段错误，`413` 请求体超过 32 MB（单批最多 5000 条）。
+
+### 去重 / upsert 规则
+
+- 唯一键：`(room_id, exam_id, exam_no)`
+- 已存在时先比较 `revision`，较大者覆盖；`revision` 相同则比较 `updated_at`（按 RFC3339 时间），较新者覆盖
+- 相同或更旧的记录计入 `ignored`，仍返回成功
+- 教师机重试同一批次是安全的
+- 被拒绝的请求也会写入批次日志（`status=rejected`），便于排查
+
+### 手工测试
+
+```bash
+# 假设令牌为 <TOKEN>，示例数据见 examples/sample-report.json
+BODY=$(cat examples/sample-report.json)
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "<TOKEN>" | awk '{print $2}')
+curl -sS -X POST http://127.0.0.1:9000/api/report \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "X-Room-Id: room-1" \
+  -H "X-Signature: $SIG" \
+  --data-binary "$BODY"
+```
+
+## 管理台功能
+
+- **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
+- **成绩查询**：按机房、考试、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列）或 JSON（`records` 结构与上报一致）
+- **上报批次**：最近 100 条上报/拒绝记录
+- **上报令牌**：创建/删除令牌，可绑定机房
+- **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
+
+管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。
+
+## 数据目录
+
+- `center.db`：SQLite 数据库（WAL）
+- `logs/app.log`：运行日志
+- `initial_admin_password.txt`：初始/重置密码（登录后请删除或尽快改密）
+- `backup-*.db`：管理台备份文件
+
+主要表：
+
+- `submissions`：汇总的学生提交（唯一键 `room_id, exam_id, exam_no`）
+- `report_batches`：上报批次日志（成功/拒绝）
+- `report_tokens`：上报令牌
+- `admins` / `sessions`：管理员与会话
+
+## 目录结构
+
+```
+cmd/tzpythoncenter/      程序入口
+embed.go                 内嵌迁移与 web/admin.html
+internal/config/         配置与默认路径
+internal/store/          SQLite 打开与迁移
+internal/auth/           bcrypt、随机令牌、CSRF、UUID
+internal/model/          上报数据结构
+internal/service/        上报校验/落库、管理员、查询、导出、备份
+internal/httpapi/        HTTP 路由与处理器、测试
+migrations/0001_init.sql 表结构
+web/admin.html           内嵌管理界面（单文件，原生 JS）
+examples/sample-report.json 上报示例
+build.sh                 构建脚本
+Dockerfile               容器镜像构建文件
+docker-compose.yml       Docker Compose 部署配置
+docker-entrypoint.sh     容器入口脚本（环境变量 → 启动参数）
+.env.example             部署环境变量示例
+```
+
+## 测试
+
+```bash
+go test ./...
+```

@@ -1,0 +1,357 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tzpythoncenter"
+	"tzpythoncenter/internal/model"
+	"tzpythoncenter/internal/service"
+	"tzpythoncenter/internal/store"
+)
+
+type testEnv struct {
+	t      *testing.T
+	srv    *httptest.Server
+	svc    *service.Service
+	client *http.Client
+	csrf   string
+}
+
+func setup(t *testing.T) *testEnv {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "center.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := store.Migrate(db, tzpythoncenter.MigrationsFS); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	svc := service.New(db, dir, "test", t.Logf)
+	if _, _, err := svc.EnsureInitialAdmin("secret1"); err != nil {
+		t.Fatalf("init admin: %v", err)
+	}
+	jar, _ := cookiejar.New(nil)
+	h := New(svc, "test-center", tzpythoncenter.WebFS())
+	srv := httptest.NewServer(h.Handler())
+	t.Cleanup(srv.Close)
+	return &testEnv{t: t, srv: srv, svc: svc, client: &http.Client{Jar: jar}}
+}
+
+func testPayload(t *testing.T, roomID, examID string, recs ...model.ReportRecord) []byte {
+	t.Helper()
+	b := model.ReportBatch{RoomID: roomID, ExamID: examID, BatchID: "batch-1", Records: recs}
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func sampleRecord(examNo string, revision int, updatedAt string, total float64) model.ReportRecord {
+	s := total
+	return model.ReportRecord{
+		ClientUUID: "uuid-" + examNo, Revision: revision, ExamNo: examNo, Name: "张三", ClassName: "计算机1班",
+		RoomID: "room-1", ExamID: "e_001", ExamTitle: "第一次模拟测试",
+		SubmittedAt: "2026-12-30T02:00:00Z", UpdatedAt: updatedAt, IP: "192.168.1.20", UA: "Chrome/109",
+		Answers: map[string]json.RawMessage{"q1": json.RawMessage(`{"choice":"B"}`), "q5": json.RawMessage(`{"code":"print(1)"}`)},
+		Scores: []model.ReportScore{
+			{QuestionID: "q1", QType: "single", MaxScore: 5, Score: floatPtr(5), Source: "objective"},
+			{QuestionID: "q5", QType: "program", MaxScore: 30, Score: &s, Source: "human", RunStatus: "success", Stdout: "1\n", Comment: "ok"},
+		},
+		TotalScore: total,
+	}
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+func (e *testEnv) postReport(body []byte, token, sig, roomHeader string) (int, map[string]any) {
+	e.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/report", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if sig != "" {
+		req.Header.Set("X-Signature", sig)
+	}
+	if roomHeader != "" {
+		req.Header.Set("X-Room-Id", roomHeader)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatalf("post report: %v", err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func sign(token string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (e *testEnv) login() {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": "admin", "password": "secret1"})
+	resp, err := e.client.Post(e.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		e.t.Fatalf("login: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		e.t.Fatalf("login status %d: %s", resp.StatusCode, b)
+	}
+	var out struct {
+		Code int `json:"code"`
+		Data struct {
+			CSRF string `json:"csrf_token"`
+		} `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if out.Code != 0 || out.Data.CSRF == "" {
+		e.t.Fatalf("login unexpected response: %+v", out)
+	}
+	e.csrf = out.Data.CSRF
+}
+
+func (e *testEnv) adminJSON(method, path string, payload any) (int, map[string]any) {
+	e.t.Helper()
+	var body io.Reader
+	if payload != nil {
+		b, _ := json.Marshal(payload)
+		body = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != http.MethodGet {
+		req.Header.Set("X-CSRF-Token", e.csrf)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestReportIngestAuthAndUpsert(t *testing.T) {
+	env := setup(t)
+	tok, err := env.svc.CreateToken("1号机房", "room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35))
+
+	// 无令牌
+	if st, _ := env.postReport(body, "", "", "room-1"); st != http.StatusUnauthorized {
+		t.Fatalf("no token status = %d, want 401", st)
+	}
+	// 错误令牌
+	if st, _ := env.postReport(body, "wrong", "", "room-1"); st != http.StatusUnauthorized {
+		t.Fatalf("bad token status = %d, want 401", st)
+	}
+	// 签名错误
+	if st, _ := env.postReport(body, tok.Token, "deadbeef", "room-1"); st != http.StatusUnauthorized {
+		t.Fatalf("bad signature status = %d, want 401", st)
+	}
+	// 令牌绑定机房不匹配
+	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), "room-2"); st != http.StatusForbidden {
+		t.Fatalf("room mismatch status = %d, want 403", st)
+	}
+	// 正常上报（带签名）
+	st, out := env.postReport(body, tok.Token, sign(tok.Token, body), "room-1")
+	if st != http.StatusOK {
+		t.Fatalf("ingest status = %d, body=%v", st, out)
+	}
+	data := out["data"].(map[string]any)
+	if int(data["inserted"].(float64)) != 1 || int(data["received"].(float64)) != 1 {
+		t.Fatalf("ingest result unexpected: %v", data)
+	}
+	// 重复同版本 -> ignored
+	_, out = env.postReport(body, tok.Token, sign(tok.Token, body), "room-1")
+	data = out["data"].(map[string]any)
+	if int(data["inserted"].(float64)) != 0 || int(data["ignored"].(float64)) != 1 {
+		t.Fatalf("dedup result unexpected: %v", data)
+	}
+	// 新 revision -> updated
+	body2 := testPayload(t, "room-1", "e_001", sampleRecord("S001", 2, "2026-12-30T02:10:00Z", 40))
+	_, out = env.postReport(body2, tok.Token, sign(tok.Token, body2), "room-1")
+	data = out["data"].(map[string]any)
+	if int(data["updated"].(float64)) != 1 {
+		t.Fatalf("update result unexpected: %v", data)
+	}
+	// 旧 revision -> ignored
+	body3 := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:20:00Z", 1))
+	_, out = env.postReport(body3, tok.Token, sign(tok.Token, body3), "room-1")
+	data = out["data"].(map[string]any)
+	if int(data["ignored"].(float64)) != 1 {
+		t.Fatalf("stale result unexpected: %v", data)
+	}
+
+	// 管理员查询验证最终数据为 revision 2
+	env.login()
+	st, out = env.adminJSON("GET", "/api/admin/submissions?room_id=room-1&exam_id=e_001", nil)
+	if st != 200 {
+		t.Fatalf("list status = %d", st)
+	}
+	d := out["data"].(map[string]any)
+	if int(d["total"].(float64)) != 1 {
+		t.Fatalf("total = %v", d["total"])
+	}
+	items := d["items"].([]any)
+	rec := items[0].(map[string]any)
+	if rec["total_score"].(float64) != 40 || int(rec["revision"].(float64)) != 2 {
+		t.Fatalf("record not updated: %v", rec)
+	}
+	id := int(rec["id"].(float64))
+	st, out = env.adminJSON("GET", "/api/admin/submissions/"+itoa(id), nil)
+	if st != 200 {
+		t.Fatalf("detail status = %d", st)
+	}
+	detail := out["data"].(map[string]any)
+	if detail["exam_no"] != "S001" || detail["answers"].(map[string]any)["q1"] == nil {
+		t.Fatalf("detail unexpected: %v", detail)
+	}
+	scores := detail["scores"].([]any)
+	if len(scores) != 2 || scores[1].(map[string]any)["stdout"] != "1\n" {
+		t.Fatalf("scores unexpected: %v", scores)
+	}
+
+	// 导出
+	st, out = env.adminJSON("GET", "/api/admin/export/submissions.json?room_id=room-1&exam_id=e_001", nil)
+	if st != 200 || out["records"] == nil {
+		t.Fatalf("export json unexpected: %d %v", st, out)
+	}
+	req, _ := http.NewRequest("GET", env.srv.URL+"/api/admin/export/submissions.csv?room_id=room-1", nil)
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.HasPrefix(csvBody, []byte{0xef, 0xbb, 0xbf}) || !strings.Contains(string(csvBody), "S001") || !strings.Contains(string(csvBody), "q5_得分") {
+		t.Fatalf("csv export unexpected: %s", csvBody)
+	}
+
+	// 批次日志包含成功与被拒绝
+	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
+	batches := out["data"].([]any)
+	if len(batches) < 5 {
+		t.Fatalf("batches count = %d", len(batches))
+	}
+}
+
+func TestReportValidation(t *testing.T) {
+	env := setup(t)
+	tok, _ := env.svc.CreateToken("global", "")
+	// 空 records
+	body := testPayload(t, "room-x", "e_001")
+	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusBadRequest {
+		t.Fatalf("empty records status = %d, want 400", st)
+	}
+	// 缺 exam_no
+	rec := sampleRecord("", 1, "2026-12-30T02:05:00Z", 10)
+	body = testPayload(t, "room-x", "e_001", rec)
+	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusBadRequest {
+		t.Fatalf("missing exam_no status = %d, want 400", st)
+	}
+	// 非法 JSON
+	if st, _ := env.postReport([]byte("{bad"), tok.Token, "", ""); st != http.StatusBadRequest {
+		t.Fatalf("bad json status = %d, want 400", st)
+	}
+	// 全局令牌 + 记录缺 room_id 时使用 X-Room-Id
+	rec = sampleRecord("S002", 1, "2026-12-30T02:05:00Z", 10)
+	rec.RoomID = ""
+	body = testPayload(t, "", "e_001", rec)
+	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), "room-hdr"); st != http.StatusOK {
+		t.Fatalf("header room ingest status = %d %v", st, out)
+	}
+	d, err := env.svc.GetSubmission(1)
+	if err != nil || d.RoomID != "room-hdr" {
+		t.Fatalf("expected room-hdr, got %+v err=%v", d, err)
+	}
+}
+
+func TestAdminAuthAndTokens(t *testing.T) {
+	env := setup(t)
+	// 未登录
+	if st, _ := env.adminJSON("GET", "/api/admin/info", nil); st != http.StatusUnauthorized {
+		t.Fatalf("unauth admin status = %d", st)
+	}
+	// 错误密码
+	body, _ := json.Marshal(map[string]string{"username": "admin", "password": "wrong"})
+	resp, err := http.Post(env.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == 200 {
+		t.Fatalf("wrong password should fail")
+	}
+
+	env.login()
+	// 创建令牌需要 CSRF
+	st, out := env.adminJSON("POST", "/api/admin/tokens", map[string]string{"name": "测试", "room_id": ""})
+	if st != 200 {
+		t.Fatalf("create token status = %d %v", st, out)
+	}
+	tokData := out["data"].(map[string]any)
+	if len(tokData["token"].(string)) < 32 {
+		t.Fatalf("token too short: %v", tokData)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
+	list := out["data"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("tokens len = %d", len(list))
+	}
+	id := int(tokData["id"].(float64))
+	st, out = env.adminJSON("DELETE", "/api/admin/tokens/"+itoa(id), nil)
+	if st != 200 {
+		t.Fatalf("delete token status = %d %v", st, out)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
+	if len(out["data"].([]any)) != 0 {
+		t.Fatalf("token not deleted")
+	}
+
+	// 改密
+	st, out = env.adminJSON("POST", "/api/admin/password", map[string]string{"old_password": "secret1", "new_password": "secret2"})
+	if st != 200 {
+		t.Fatalf("change password status = %d %v", st, out)
+	}
+	if !env.svc.CheckAdminLogin("admin", "secret2") {
+		t.Fatalf("password not changed")
+	}
+
+	// 概览
+	st, out = env.adminJSON("GET", "/api/admin/info", nil)
+	if st != 200 || out["data"].(map[string]any)["app_name"] != "test-center" {
+		t.Fatalf("info unexpected: %d %v", st, out)
+	}
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

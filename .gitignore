@@ -1,0 +1,19 @@
+# 本地运行 / 部署产生的数据
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+initial_admin_password.txt
+
+# 部署环境变量
+.env
+
+# 构建产物（./build.sh 生成）
+dist/
+
+# 编辑器 / 系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

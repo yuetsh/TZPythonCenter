@@ -1,0 +1,13 @@
+.git
+.gitignore
+.dockerignore
+.env
+*.md
+dist/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+docker-compose.yml
+Dockerfile
