@@ -142,7 +142,7 @@
     <button data-tab="overview" class="active">概览</button>
     <button data-tab="submissions">成绩查询</button>
     <button data-tab="batches">上报批次</button>
-    <button data-tab="tokens">上报令牌</button>
+    <button data-tab="tokens">学校与机房</button>
     <button data-tab="settings">系统设置</button>
   </nav>
   <main>
@@ -193,6 +193,21 @@
   function fmtNum(v) {
     if (v === null || v === undefined || v === '') return '—';
     return String(Math.round(Number(v) * 100) / 100);
+  }
+
+  function roomSchool(r) {
+    return (r && r.school) ? r.school : '';
+  }
+
+  function roomName(r) {
+    if (!r) return '';
+    return (r.room_name || r.room_id || '');
+  }
+
+  function roomLabel(r) {
+    var school = roomSchool(r), room = roomName(r);
+    if (school && room) return school + ' / ' + room;
+    return room || school || '—';
   }
 
   var toastTimer = null;
@@ -318,15 +333,15 @@
         stat('机房数', info.rooms) +
         stat('考试数', info.exams) +
         stat('上报批次数', info.batches) +
-        stat('有效令牌数', info.tokens) +
+        stat('已登记机房', info.tokens) +
         stat('最近上报时间', fmtTime(info.last_report_at) || '—', true) +
         '</div>';
 
-      html += '<div class="card"><h2>各机房汇总</h2><div class="table-wrap"><table><thead><tr>' +
-        '<th>机房 ID</th><th>提交记录数</th><th>考试数</th><th>最近上报时间</th></tr></thead><tbody>';
-      if (!state.rooms.length) html += '<tr><td colspan="4" class="empty">暂无上报数据</td></tr>';
+      html += '<div class="card"><h2>各学校机房汇总</h2><div class="table-wrap"><table><thead><tr>' +
+        '<th>学校</th><th>机房</th><th>提交记录数</th><th>考试数</th><th>最近上报时间</th></tr></thead><tbody>';
+      if (!state.rooms.length) html += '<tr><td colspan="5" class="empty">暂无上报数据</td></tr>';
       state.rooms.forEach(function (r) {
-        html += '<tr><td>' + esc(r.room_id) + '</td><td>' + r.submission_count + '</td><td>' + r.exam_count +
+        html += '<tr><td>' + esc(roomSchool(r) || '—') + '</td><td>' + esc(roomName(r) || '—') + '</td><td>' + r.submission_count + '</td><td>' + r.exam_count +
           '</td><td>' + esc(fmtTime(r.last_received_at)) + '</td></tr>';
       });
       html += '</tbody></table></div></div>';
@@ -346,14 +361,14 @@
   function batchesTable(list) {
     if (!list || !list.length) return '<div class="empty">暂无上报批次</div>';
     var html = '<div class="table-wrap"><table><thead><tr>' +
-      '<th class="nowrap">时间</th><th>状态</th><th>机房</th><th>考试 ID</th>' +
+      '<th class="nowrap">时间</th><th>状态</th><th>学校</th><th>机房</th><th>考试 ID</th>' +
       '<th>记录数</th><th>新增</th><th>更新</th><th>忽略</th><th>来源 IP</th><th>批次 ID</th><th>错误信息</th>' +
       '</tr></thead><tbody>';
     list.forEach(function (b) {
       html += '<tr><td class="nowrap">' + esc(fmtTime(b.created_at)) + '</td>' +
         '<td><span class="tag ' + (b.status === 'ok' ? 'ok' : 'rejected') + '">' +
         (b.status === 'ok' ? '成功' : '拒绝') + '</span></td>' +
-        '<td>' + esc(b.room_id) + '</td><td class="mono">' + esc(b.exam_id) + '</td>' +
+        '<td>' + esc(b.school || '—') + '</td><td>' + esc(b.room_name || b.room_id || '—') + '</td><td class="mono">' + esc(b.exam_id) + '</td>' +
         '<td>' + b.count + '</td><td>' + b.inserted + '</td><td>' + b.updated + '</td><td>' + b.ignored + '</td>' +
         '<td class="mono">' + esc(b.remote_ip) + '</td><td class="mono break">' + esc(b.batch_id) + '</td>' +
         '<td>' + esc(b.error) + '</td></tr>';
@@ -373,7 +388,7 @@
       '<div class="field"><label>机房</label><select id="fRoom"><option value="">全部机房</option>' +
       state.rooms.map(function (r) {
         return '<option value="' + esc(r.room_id) + '"' + (state.filter.room_id === r.room_id ? ' selected' : '') + '>' +
-          esc(r.room_id) + '（' + r.submission_count + '）</option>';
+          esc(roomLabel(r)) + '（' + r.submission_count + '）</option>';
       }).join('') + '</select></div>' +
       '<div class="field"><label>考试</label><select id="fExam"><option value="">全部考试</option></select></div>' +
       '<div class="field"><label>关键词</label><input type="search" id="fQ" placeholder="准考证号 / 姓名 / 班级" value="' + esc(state.filter.q) + '"></div>' +
@@ -419,7 +434,7 @@
     var html = '<option value="">全部考试</option>';
     state.exams.forEach(function (e) {
       var label = e.exam_title ? (e.exam_title + '（' + e.exam_id + '）') : e.exam_id;
-      if (state.filter.room_id === '' && e.room_id) label = e.room_id + ' / ' + label;
+      if (state.filter.room_id === '' && e.room_id) label = roomLabel(e) + ' / ' + label;
       html += '<option value="' + esc(e.exam_id) + '"' + (state.filter.exam_id === e.exam_id ? ' selected' : '') + '>' +
         esc(label) + '（' + e.submission_count + '）</option>';
     });
@@ -452,11 +467,11 @@
       html = '<div class="empty">暂无记录</div>';
     } else {
       html = '<div class="table-wrap"><table><thead><tr>' +
-        '<th>机房</th><th>考试</th><th>准考证号</th><th>姓名</th><th>班级</th>' +
+        '<th>学校</th><th>机房</th><th>考试</th><th>准考证号</th><th>姓名</th><th>班级</th>' +
         '<th>总分</th><th>版本</th><th class="nowrap">提交时间</th><th class="nowrap">最近上报</th><th>操作</th>' +
         '</tr></thead><tbody>';
       state.items.forEach(function (r) {
-        html += '<tr><td>' + esc(r.room_id) + '</td>' +
+        html += '<tr><td>' + esc(r.school || '—') + '</td><td>' + esc(r.room_name || r.room_id) + '</td>' +
           '<td>' + esc(r.exam_title || r.exam_id) + '</td>' +
           '<td class="mono">' + esc(r.exam_no) + '</td>' +
           '<td>' + esc(r.name) + '</td>' +
@@ -513,7 +528,8 @@
       '<button class="btn secondary small" id="closeDetail">关闭</button></div>' +
       '<div class="modal-body">' +
       '<div class="kv">' +
-      kv('机房', d.room_id) + kv('考试', (d.exam_title || '') + (d.exam_id ? '（' + d.exam_id + '）' : '')) +
+      kv('学校', d.school || '—') + kv('机房', d.room_name || d.room_id) +
+      kv('考试', (d.exam_title || '') + (d.exam_id ? '（' + d.exam_id + '）' : '')) +
       kv('准考证号', d.exam_no) + kv('姓名', d.name) + kv('班级', d.class_name || '—') +
       kv('总分', fmtNum(d.total_score)) + kv('版本', d.revision) +
       kv('提交时间', fmtTime(d.submitted_at)) + kv('更新时间', fmtTime(d.updated_at)) +
@@ -596,37 +612,42 @@
 
   function renderTokens() {
     var el = $('tab-tokens');
-    var html = '<div class="card"><h2>创建上报令牌</h2>' +
-      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写上报地址 <span class="mono">http://本服务器地址:端口/api/report</span> 和这里的令牌。绑定机房 ID 后，该令牌只能上报对应机房的数据；留空则不限制。</div>' +
+    var html = '<div class="card"><h2>添加学校机房</h2>' +
+      '<div class="hint" style="margin-bottom:12px">填写学校和机房名称后生成「机房上报码」，把它交给该机房的教师机：在教师机管理台「AI 与上报 → 上报配置」中粘贴上报码即可，无需再填写机房 ID。一个机房对应一个上报码。</div>' +
       '<div class="form-row">' +
-      '<div class="field"><label>名称</label><input type="text" id="tokName" placeholder="如：1号机房教师机"></div>' +
-      '<div class="field"><label>绑定机房 ID（可选）</label><input type="text" id="tokRoom" placeholder="留空表示不限制"></div>' +
-      '<button class="btn" id="tokCreate">创建令牌</button>' +
+      '<div class="field"><label>学校</label><input type="text" id="tokSchool" placeholder="如：台州市第一职业技术学校"></div>' +
+      '<div class="field"><label>机房</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
+      '<button class="btn" id="tokCreate">生成上报码</button>' +
       '</div></div>' +
-      '<div class="card"><h2>令牌列表</h2>' +
+      '<div class="card"><h2>学校机房列表</h2>' +
       (state.tokens.length ? '<div class="table-wrap"><table><thead><tr>' +
-        '<th>名称</th><th>令牌</th><th>绑定机房</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
+        '<th>学校</th><th>机房</th><th>机房上报码</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
         '</tr></thead><tbody>' +
         state.tokens.map(function (t) {
-          return '<tr><td>' + esc(t.name) + '</td>' +
+          var school = t.school || '—';
+          var name = t.room_name || t.room_id || t.name || '—';
+          return '<tr><td>' + esc(school) + '</td><td>' + esc(name) + '</td>' +
             '<td class="mono break" style="max-width:360px">' + esc(t.token) + '</td>' +
-            '<td>' + (t.room_id ? esc(t.room_id) : '<span class="muted">不限制</span>') + '</td>' +
             '<td class="nowrap">' + esc(fmtTime(t.last_used_at)) + '</td>' +
             '<td class="nowrap">' + esc(fmtTime(t.created_at)) + '</td>' +
-            '<td><button class="btn secondary small" data-copy="' + esc(t.token) + '">复制</button> ' +
+            '<td><button class="btn secondary small" data-copy="' + esc(t.token) + '">复制上报码</button> ' +
             '<button class="btn danger small" data-del="' + t.id + '">删除</button></td></tr>';
         }).join('') +
-        '</tbody></table></div>' : '<div class="empty">尚未创建令牌</div>') +
+        '</tbody></table></div>' : '<div class="empty">尚未添加学校机房</div>') +
       '</div>';
     el.innerHTML = html;
 
     $('tokCreate').addEventListener('click', async function () {
+      var school = $('tokSchool').value.trim();
+      var roomName = $('tokRoomName').value.trim();
+      if (!school) { toast('请填写学校名称', true); return; }
+      if (!roomName) { toast('请填写机房名称', true); return; }
       try {
         var t = await api('POST', '/api/admin/tokens', {
-          name: $('tokName').value.trim(),
-          room_id: $('tokRoom').value.trim()
+          school: school,
+          room_name: roomName
         });
-        toast('已创建令牌：' + t.token);
+        toast('已生成上报码，请复制到教师机');
         loadTokens();
       } catch (e) { toast(e.message, true); }
     });
@@ -635,7 +656,7 @@
     });
     el.querySelectorAll('button[data-del]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
-        if (!confirm('删除后使用该令牌的教师机将无法上报，确定删除？')) return;
+        if (!confirm('删除后该机房的教师机将无法上报，确定删除？')) return;
         try {
           await api('DELETE', '/api/admin/tokens/' + btn.dataset.del);
           toast('已删除');
@@ -669,7 +690,7 @@
     var reportUrl = window.location.origin + '/api/report';
     $('tab-settings').innerHTML =
       '<div class="card"><h2>上报地址</h2>' +
-      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址，并配合「上报令牌」页面中的令牌使用。</div>' +
+      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址，并粘贴「学校与机房」页面中该机房的机房上报码。</div>' +
       '<div class="form-row">' +
       '<div class="field" style="flex:1"><label>API 上报地址</label>' +
       '<input type="text" class="mono" id="reportUrl" readonly value="' + esc(reportUrl) + '"></div>' +
@@ -691,7 +712,7 @@
       '<div class="hint">' + esc(me.app_name || 'Python技能测试数据中心') + ' v' + esc(me.version || '') +
       '<br>数据上报接口：<span class="mono">POST /api/report</span>（兼容 <span class="mono">/api/v1/report</span>）' +
       '<br>请求头：<span class="mono">Authorization: Bearer &lt;token&gt;</span>，可选 <span class="mono">X-Signature: HMAC-SHA256(token, body)</span>' +
-      '<br>同一 (机房, 考试, 准考证号) 按 revision / updated_at 幂等 upsert。</div>' +
+      '<br>同一 (机房, 考试, 准考证号) 按 revision / updated_at 幂等 upsert。上报数据按学校、机房归类。</div>' +
       '</div>';
 
     $('copyReportUrl').addEventListener('click', function () { copyText(reportUrl); });

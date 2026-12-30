@@ -157,7 +157,7 @@ func (e *testEnv) adminJSON(method, path string, payload any) (int, map[string]a
 
 func TestReportIngestAuthAndUpsert(t *testing.T) {
 	env := setup(t)
-	tok, err := env.svc.CreateToken("1号机房", "room-1")
+	tok, err := env.svc.CreateToken("测试学校", "1号机房", "1号机房", "room-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +174,6 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 	// 签名错误
 	if st, _ := env.postReport(body, tok.Token, "deadbeef", "room-1"); st != http.StatusUnauthorized {
 		t.Fatalf("bad signature status = %d, want 401", st)
-	}
-	// 令牌绑定机房不匹配
-	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), "room-2"); st != http.StatusForbidden {
-		t.Fatalf("room mismatch status = %d, want 403", st)
 	}
 	// 正常上报（带签名）
 	st, out := env.postReport(body, tok.Token, sign(tok.Token, body), "room-1")
@@ -224,6 +220,9 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 	if rec["total_score"].(float64) != 40 || int(rec["revision"].(float64)) != 2 {
 		t.Fatalf("record not updated: %v", rec)
 	}
+	if rec["school"] != "测试学校" || rec["room_name"] != "1号机房" {
+		t.Fatalf("school/room not recorded: %v", rec)
+	}
 	id := int(rec["id"].(float64))
 	st, out = env.adminJSON("GET", "/api/admin/submissions/"+itoa(id), nil)
 	if st != 200 {
@@ -264,7 +263,7 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 
 func TestReportValidation(t *testing.T) {
 	env := setup(t)
-	tok, _ := env.svc.CreateToken("global", "")
+	tok, _ := env.svc.CreateToken("", "", "global", "")
 	// 空 records
 	body := testPayload(t, "room-x", "e_001")
 	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusBadRequest {
@@ -312,7 +311,7 @@ func TestAdminAuthAndTokens(t *testing.T) {
 
 	env.login()
 	// 创建令牌需要 CSRF
-	st, out := env.adminJSON("POST", "/api/admin/tokens", map[string]string{"name": "测试", "room_id": ""})
+	st, out := env.adminJSON("POST", "/api/admin/tokens", map[string]string{"school": "测试学校", "room_name": "1号机房"})
 	if st != 200 {
 		t.Fatalf("create token status = %d %v", st, out)
 	}

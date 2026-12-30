@@ -486,14 +486,16 @@ func (s *Server) adminListTokens(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminCreateToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name   string `json:"name"`
-		RoomID string `json:"room_id"`
+		Name     string `json:"name"`
+		RoomID   string `json:"room_id"`
+		School   string `json:"school"`
+		RoomName string `json:"room_name"`
 	}
 	if err := readJSON(r, 1<<20, &req); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	t, err := s.svc.CreateToken(req.Name, req.RoomID)
+	t, err := s.svc.CreateToken(req.School, req.RoomName, req.Name, req.RoomID)
 	if err != nil {
 		s.respondErr(w, err)
 		return
