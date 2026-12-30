@@ -6,9 +6,13 @@ services:
     image: tzpythoncenter:latest
     container_name: tzpythoncenter
     restart: unless-stopped
-    ports:
-      # 宿主机端口:容器端口（容器内固定监听 9000）
-      - "${PORT:-9000}:9000"
+    # 仅容器网络内暴露，不映射宿主机端口；由同属 npm_proxy 网络的
+    # Nginx Proxy Manager 反向代理到 http://tzpythoncenter:9000
+    expose:
+      - 9000
+    # 如需在本机绕过 NPM 直接调试，可取消下面注释（只绑定回环地址）
+    # ports:
+    #   - "127.0.0.1:${PORT:-9000}:9000"
     environment:
       TZ: Asia/Shanghai
       # 仅首次启动（数据卷为空）时生效；不设置则随机生成并打印在日志中
@@ -16,6 +20,8 @@ services:
     volumes:
       # 使用命名卷持久化数据（center.db、logs、备份、初始密码文件）
       - tzpythoncenter-data:/data
+    networks:
+      - npm_proxy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/api/health"]
       interval: 30s
@@ -25,6 +31,11 @@ services:
     stop_grace_period: 10s
     security_opt:
       - no-new-privileges:true
+
+networks:
+  # 需提前创建：docker network create npm_proxy
+  npm_proxy:
+    external: true
 
 volumes:
   tzpythoncenter-data:
