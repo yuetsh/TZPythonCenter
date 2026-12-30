@@ -1,4 +1,4 @@
-# 台州市中职Python技能测试数据中心（tzpythoncenter）
+# zpythoncenter
 
 接收各机房教师机端（tzpython）上报的考试成绩数据，集中存储、去重汇总，并通过内嵌 Web 管理台查询与导出。
 
