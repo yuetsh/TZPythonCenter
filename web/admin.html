@@ -666,7 +666,15 @@
   // ---------- 系统设置 ----------
   function renderSettings() {
     var me = state.me || {};
+    var reportUrl = window.location.origin + '/api/report';
     $('tab-settings').innerHTML =
+      '<div class="card"><h2>上报地址</h2>' +
+      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址，并配合「上报令牌」页面中的令牌使用。</div>' +
+      '<div class="form-row">' +
+      '<div class="field" style="flex:1"><label>API 上报地址</label>' +
+      '<input type="text" class="mono" id="reportUrl" readonly value="' + esc(reportUrl) + '"></div>' +
+      '<button class="btn" id="copyReportUrl">复制地址</button>' +
+      '</div></div>' +
       '<div class="card"><h2>修改管理员密码</h2>' +
       '<div class="form-row">' +
       '<div class="field"><label>原密码</label><input type="password" id="pwOld" autocomplete="current-password"></div>' +
@@ -686,6 +694,7 @@
       '<br>同一 (机房, 考试, 准考证号) 按 revision / updated_at 幂等 upsert。</div>' +
       '</div>';
 
+    $('copyReportUrl').addEventListener('click', function () { copyText(reportUrl); });
     $('pwSave').addEventListener('click', async function () {
       var oldPw = $('pwOld').value, newPw = $('pwNew').value, newPw2 = $('pwNew2').value;
       if (newPw.length < 6) { toast('新密码至少 6 位', true); return; }
