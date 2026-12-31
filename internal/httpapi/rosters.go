@@ -12,7 +12,7 @@ import (
 
 // ---------- 公开名单库接口（供教师机拉取） ----------
 
-// publicRosters 按学校返回名单库列表：教师机必须带上本机学校；学生名单只返回本校的，教师名单为全局共享。
+// publicRosters 按学校返回名单库列表：教师机必须带上本机学校，只能拉取本校名单。
 func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
 	school := strings.TrimSpace(r.URL.Query().Get("school"))
 	if school == "" {
@@ -87,6 +87,16 @@ func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(data) > maxSize {
 		fail(w, http.StatusBadRequest, 40001, "名单文件不能超过 10 MB")
+		return
+	}
+	allSchools := r.FormValue("all_schools")
+	if allSchools == "1" || strings.EqualFold(allSchools, "true") {
+		list, err := s.svc.CreateRosterAllSchools(r.FormValue("kind"), hdr.Filename, data)
+		if err != nil {
+			s.respondErr(w, err)
+			return
+		}
+		ok(w, map[string]any{"rosters": list})
 		return
 	}
 	roster, err := s.svc.CreateRoster(r.FormValue("school"), r.FormValue("kind"), hdr.Filename, data)

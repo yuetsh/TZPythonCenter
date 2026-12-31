@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func (e *testEnv) uploadRoster(school, kind string, filename string, data []byte) (int, map[string]any) {
+func (e *testEnv) uploadRoster(school, kind string, allSchools bool, filename string, data []byte) (int, map[string]any) {
 	e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -22,6 +22,11 @@ func (e *testEnv) uploadRoster(school, kind string, filename string, data []byte
 	}
 	if kind != "" {
 		if err := mw.WriteField("kind", kind); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	if allSchools {
+		if err := mw.WriteField("all_schools", "1"); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -92,15 +97,15 @@ func TestRosterLibrary(t *testing.T) {
 	teacherData := []byte("学校,班级,姓名,准考证号\n椒江二职,教师,王老师,T001\n")
 
 	// 必须选择已存在的学校
-	if st, _ := env.uploadRoster("", "", "无学校.csv", csvData); st != http.StatusBadRequest {
+	if st, _ := env.uploadRoster("", "", false, "无学校.csv", csvData); st != http.StatusBadRequest {
 		t.Fatalf("upload without school status=%d, want 400", st)
 	}
-	if st, _ := env.uploadRoster("不存在的学校", "", "无学校.csv", csvData); st != http.StatusBadRequest {
+	if st, _ := env.uploadRoster("不存在的学校", "", false, "无学校.csv", csvData); st != http.StatusBadRequest {
 		t.Fatalf("upload with unknown school status=%d, want 400", st)
 	}
 
 	// 学生名单（按学校）
-	st, out := env.uploadRoster("椒江二职", "", "全校学生名单.csv", csvData)
+	st, out := env.uploadRoster("椒江二职", "", false, "全校学生名单.csv", csvData)
 	if st != http.StatusOK {
 		t.Fatalf("upload csv status=%d out=%v", st, out)
 	}
@@ -111,7 +116,7 @@ func TestRosterLibrary(t *testing.T) {
 	}
 
 	// 另一所学校的学生名单
-	st, out = env.uploadRoster("临海职校", "student", "转学名单.json", jsonData)
+	st, out = env.uploadRoster("临海职校", "student", false, "转学名单.json", jsonData)
 	if st != http.StatusOK {
 		t.Fatalf("upload json status=%d out=%v", st, out)
 	}
@@ -122,24 +127,24 @@ func TestRosterLibrary(t *testing.T) {
 	}
 
 	// 教师名单（班级为教师）
-	st, out = env.uploadRoster("椒江二职", "teacher", "任课教师名单.csv", teacherData)
+	st, out = env.uploadRoster("椒江二职", "teacher", false, "任课教师名单.csv", teacherData)
 	if st != http.StatusOK {
 		t.Fatalf("upload teacher roster status=%d out=%v", st, out)
 	}
 	teacherRoster, _ := out["data"].(map[string]any)
 	teacherID, _ := teacherRoster["id"].(string)
-	if teacherRoster["kind"] != "teacher" || teacherRoster["school"] != "" {
-		t.Fatalf("teacher roster should be global: %v", teacherRoster)
+	if teacherRoster["kind"] != "teacher" || teacherRoster["school"] != "椒江二职" {
+		t.Fatalf("teacher roster unexpected: %v", teacherRoster)
 	}
 
 	// 非法文件被拒绝
-	if st, _ := env.uploadRoster("椒江二职", "", "bad.txt", []byte("x")); st != http.StatusBadRequest {
+	if st, _ := env.uploadRoster("椒江二职", "", false, "bad.txt", []byte("x")); st != http.StatusBadRequest {
 		t.Fatalf("invalid upload status=%d, want 400", st)
 	}
-	if st, _ := env.uploadRoster("椒江二职", "", "bad.json", []byte(`{}`)); st != http.StatusBadRequest {
+	if st, _ := env.uploadRoster("椒江二职", "", false, "bad.json", []byte(`{}`)); st != http.StatusBadRequest {
 		t.Fatalf("invalid json roster status=%d, want 400", st)
 	}
-	if st, _ := env.uploadRoster("椒江二职", "other", "x.csv", []byte("a,b\n1,2\n")); st != http.StatusBadRequest {
+	if st, _ := env.uploadRoster("椒江二职", "other", false, "x.csv", []byte("a,b\n1,2\n")); st != http.StatusBadRequest {
 		t.Fatalf("invalid kind status=%d, want 400", st)
 	}
 
@@ -153,11 +158,8 @@ func TestRosterLibrary(t *testing.T) {
 	}
 	found := false
 	for _, r := range listOut.Data.Rosters {
-		if r.Kind == "student" && r.School != "椒江二职" {
-			t.Fatalf("unexpected student roster from another school: %+v", r)
-		}
-		if r.Kind == "teacher" && r.School != "" {
-			t.Fatalf("teacher roster should be global: %+v", r)
+		if r.School != "椒江二职" {
+			t.Fatalf("unexpected roster from another school: %+v", r)
 		}
 		if r.ID == rosterID && r.Kind == "student" && r.Title == "全校学生名单" && r.Size == int64(len(csvData)) {
 			found = true
@@ -174,12 +176,11 @@ func TestRosterLibrary(t *testing.T) {
 	if st, _ := env.getPublicRosters("?school=" + url.QueryEscape("椒江二职") + "&kind=bad"); st != http.StatusBadRequest {
 		t.Fatalf("invalid kind list status=%d, want 400", st)
 	}
-	// 教师名单全局可见，其他学校拉取时也能看到
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("临海职校") + "&kind=student")
+	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("临海职校"))
 	if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != otherID {
 		t.Fatalf("other school rosters unexpected: status=%d out=%+v", st, listOut)
 	}
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("不存在的学校") + "&kind=student")
+	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("不存在的学校"))
 	if st != 200 || len(listOut.Data.Rosters) != 0 {
 		t.Fatalf("unknown school rosters unexpected: status=%d out=%+v", st, listOut)
 	}
@@ -218,7 +219,7 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("rosters after rename unexpected: status=%d out=%+v", st, listOut)
 	}
 	for _, r := range listOut.Data.Rosters {
-		if r.Kind == "student" && r.School != "新学校" {
+		if r.School != "新学校" {
 			t.Fatalf("roster school not renamed: %+v", r)
 		}
 	}
@@ -248,53 +249,45 @@ func TestRosterLibrary(t *testing.T) {
 	}
 }
 
-func TestTeacherRosterGlobal(t *testing.T) {
+func TestRosterUploadAllSchools(t *testing.T) {
 	env := setup(t)
 	env.login()
 
 	teacherData := []byte("学校,班级,姓名,准考证号\n椒江二职,教师,王老师,T001\n临海职校,教师,李老师,T002\n")
-	// 教师名单无需选择学校，也不要求先添加学校
-	st, out := env.uploadRoster("", "teacher", "任课教师名单.csv", teacherData)
-	if st != http.StatusOK {
-		t.Fatalf("upload global teacher roster status=%d out=%v", st, out)
-	}
-	roster, _ := out["data"].(map[string]any)
-	id, _ := roster["id"].(string)
-	if id == "" || roster["kind"] != "teacher" || roster["school"] != "" {
-		t.Fatalf("global teacher roster unexpected: %v", roster)
-	}
-	if _, single := out["data"].(map[string]any); !single {
-		t.Fatalf("upload should return a single roster: %v", out)
+	if st, _ := env.uploadRoster("", "teacher", true, "任课教师名单.csv", teacherData); st != http.StatusBadRequest {
+		t.Fatalf("upload all schools without schools status=%d, want 400", st)
 	}
 	env.createSchool("椒江二职")
 	env.createSchool("临海职校")
-	// 即使传了 school 也全局共享
-	if st, out := env.uploadRoster("椒江二职", "teacher", "任课教师名单2.csv", teacherData); st != http.StatusOK {
-		t.Fatalf("upload teacher with school status=%d out=%v", st, out)
-	} else if r, _ := out["data"].(map[string]any); r["school"] != "" {
-		t.Fatalf("teacher roster should ignore school: %v", r)
+	st, out := env.uploadRoster("", "teacher", true, "任课教师名单.csv", teacherData)
+	if st != http.StatusOK {
+		t.Fatalf("upload all schools status=%d out=%v", st, out)
 	}
-	// 每所学校拉取教师名单都能看到同一份全局名单
-	for _, school := range []string{"椒江二职", "临海职校"} {
+	data, _ := out["data"].(map[string]any)
+	list, _ := data["rosters"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("all schools rosters len = %d, want 2: %v", len(list), out)
+	}
+	ids := map[string]string{}
+	for _, it := range list {
+		r := it.(map[string]any)
+		ids[r["school"].(string)] = r["id"].(string)
+		if r["kind"] != "teacher" {
+			t.Fatalf("all schools roster kind unexpected: %v", r)
+		}
+	}
+	if ids["椒江二职"] == "" || ids["临海职校"] == "" {
+		t.Fatalf("all schools rosters missing school: %v", ids)
+	}
+	// 每所学校各自可拉取一份
+	for school, id := range ids {
 		st, listOut := env.getPublicRosters("?school=" + url.QueryEscape(school) + "&kind=teacher")
-		if st != 200 || len(listOut.Data.Rosters) != 2 {
-			t.Fatalf("public teacher rosters for %s unexpected: status=%d out=%+v", school, st, listOut)
-		}
-		found := false
-		for _, r := range listOut.Data.Rosters {
-			if r.ID == id {
-				found = true
-			}
-			if r.School != "" {
-				t.Fatalf("teacher roster should have empty school: %+v", r)
-			}
-		}
-		if !found {
-			t.Fatalf("global teacher roster missing for %s: %+v", school, listOut.Data.Rosters)
+		if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != id || listOut.Data.Rosters[0].School != school {
+			t.Fatalf("public roster for %s unexpected: status=%d out=%+v", school, st, listOut)
 		}
 	}
-	// 教师名单不受学校删除限制
-	if st, out := env.adminJSON("DELETE", "/api/admin/schools/"+url.QueryEscape("椒江二职"), nil); st != http.StatusOK {
-		t.Fatalf("delete school without student rosters status=%d out=%v", st, out)
+	// 学校下有名单不能删除
+	if st, _ := env.adminJSON("DELETE", "/api/admin/schools/"+url.QueryEscape("椒江二职"), nil); st != http.StatusBadRequest {
+		t.Fatalf("delete school with roster status=%d, want 400", st)
 	}
 }
