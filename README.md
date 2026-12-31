@@ -86,6 +86,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
    - 无需机房上报码；首次上报时中心会自动在「学校与机房」页面登记该学校机房，也可由管理员提前手动添加
    - 上报时机：`after_grading`（阅卷完成后上报，默认）或 `on_submit`（提交即上报）
 2. 教师机每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。
+3. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）。
 
 ### 上报接口
 
@@ -180,12 +181,30 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 {"code":0,"message":"ok","data":{"schools":["台州市第一职业技术学校"],"rooms":[{"school":"台州市第一职业技术学校","room_name":"1号机房"}]}}
 ```
 
+### 公开试卷库接口
+
+教师机可通过以下公开只读接口拉取中心「试卷库」中的试卷：
+
+```
+GET /api/papers                      # 试卷列表（不含文件内容）
+GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip，attachment）
+```
+
+`GET /api/papers` 响应示例：
+
+```json
+{"code":0,"message":"ok","data":{"papers":[{"id":"<id>","title":"模拟卷（一）","filename":"模拟卷（一）.zip","size":123456,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
+```
+
+管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}/download`、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。
+
 ## 管理台功能
 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
 - **学校与机房**：查看由免码上报自动登记的学校机房，可手动添加/编辑/删除
+- **试卷库**：上传/下载/删除共享试卷（`.json` / `.zip`，含图片），供教师机拉取导入
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
 管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。
@@ -202,6 +221,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 - `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
 - `report_batches`：上报批次日志（成功/拒绝）
 - `report_tokens`：上报令牌
+- `papers`：试卷库（试卷原始文件内容存于 `content` BLOB）
 - `admins` / `sessions`：管理员与会话
 
 ## 目录结构
@@ -215,7 +235,7 @@ internal/auth/           bcrypt、随机令牌、CSRF、UUID
 internal/model/          上报数据结构
 internal/service/        上报校验/落库、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
-migrations/0001_init.sql 表结构
+migrations/              数据库迁移脚本（0005 起含 papers 试卷库表）
 web/admin.html           内嵌管理界面（单文件，原生 JS）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本

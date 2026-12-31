@@ -69,6 +69,8 @@ func (s *Server) routes() {
 	r.Post("/api/v1/report", s.handleReport)
 	r.Get("/api/health", s.health)
 	r.Get("/api/directory", s.directory)
+	r.Get("/api/papers", s.publicPapers)
+	r.Get("/api/papers/{id}/download", s.publicPaperDownload)
 
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Post("/login", s.adminLogin)
@@ -89,6 +91,10 @@ func (s *Server) routes() {
 			r.Post("/tokens", s.adminCreateToken)
 			r.Put("/tokens/{id}", s.adminUpdateToken)
 			r.Delete("/tokens/{id}", s.adminDeleteToken)
+			r.Get("/papers", s.adminListPapers)
+			r.Post("/papers", s.adminUploadPaper)
+			r.Get("/papers/{id}/download", s.publicPaperDownload)
+			r.Delete("/papers/{id}", s.adminDeletePaper)
 			r.Post("/backup", s.adminBackup)
 			r.Post("/clear-data", s.adminClearData)
 		})

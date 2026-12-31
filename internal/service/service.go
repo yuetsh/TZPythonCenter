@@ -96,9 +96,10 @@ type ClearResult struct {
 	Submissions int64 `json:"submissions"`
 	Batches     int64 `json:"batches"`
 	Tokens      int64 `json:"tokens"`
+	Papers      int64 `json:"papers"`
 }
 
-// ClearAllData 删除所有上报数据、批次日志和学校机房上报码（保留管理员账号）。
+// ClearAllData 删除所有上报数据、批次日志、学校机房上报码和试卷库（保留管理员账号）。
 func (s *Service) ClearAllData() (ClearResult, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -113,6 +114,9 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 		return ClearResult{}, err
 	}
 	if res.Tokens, err = deleteCount(tx, `DELETE FROM report_tokens`); err != nil {
+		return ClearResult{}, err
+	}
+	if res.Papers, err = deleteCount(tx, `DELETE FROM papers`); err != nil {
 		return ClearResult{}, err
 	}
 	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens')`)
