@@ -148,6 +148,7 @@
     <button data-tab="batches">上报批次</button>
     <button data-tab="tokens">学校与机房</button>
     <button data-tab="papers">试卷库</button>
+    <button data-tab="rosters">学生名单库</button>
     <button data-tab="settings">系统设置</button>
   </nav>
   <main>
@@ -156,6 +157,7 @@
     <section id="tab-batches" class="hidden"></section>
     <section id="tab-tokens" class="hidden"></section>
     <section id="tab-papers" class="hidden"></section>
+    <section id="tab-rosters" class="hidden"></section>
     <section id="tab-settings" class="hidden"></section>
   </main>
 </div>
@@ -177,7 +179,8 @@
     total: 0,
     items: [],
     tokens: [],
-    papers: []
+    papers: [],
+    rosters: []
   };
 
   function $(id) { return document.getElementById(id); }
@@ -317,7 +320,7 @@
     Array.prototype.forEach.call($('nav').querySelectorAll('button'), function (b) {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
-    ['overview', 'submissions', 'batches', 'tokens', 'papers', 'settings'].forEach(function (t) {
+    ['overview', 'submissions', 'batches', 'tokens', 'papers', 'rosters', 'settings'].forEach(function (t) {
       $('tab-' + t).classList.toggle('hidden', t !== tab);
     });
     if (tab === 'overview') loadOverview();
@@ -325,6 +328,7 @@
     if (tab === 'batches') loadBatches();
     if (tab === 'tokens') loadTokens();
     if (tab === 'papers') loadPapers();
+    if (tab === 'rosters') loadRosters();
     if (tab === 'settings') renderSettings();
   }
 
@@ -874,6 +878,92 @@
     return json.data;
   }
 
+  // ---------- 学生名单库 ----------
+  async function loadRosters() {
+    var el = $('tab-rosters');
+    el.innerHTML = '<div class="card"><div class="empty">加载中…</div></div>';
+    try {
+      var list = await api('GET', '/api/admin/rosters');
+      state.rosters = list || [];
+      renderRosters();
+    } catch (e) {
+      el.innerHTML = '<div class="card"><div class="empty">' + esc(e.message) + '</div></div>';
+    }
+  }
+
+  function renderRosters() {
+    var el = $('tab-rosters');
+    var html = '<div class="card"><h2>上传学生名单</h2>' +
+      '<div class="hint" style="margin-bottom:12px">上传 <b>.csv</b> 或 <b>.json</b> 学生名单文件（单个文件 ≤ 10 MB；名单通常不含机房信息）。上传后，教师机可在管理台「学生名单 → 从数据中心拉取」中直接拉取并导入本机名单。</div>' +
+      '<div class="form-row">' +
+      '<button class="btn" id="rosterUploadBtn">上传名单</button>' +
+      '<input type="file" id="rosterFile" accept=".csv,.json,text/csv,application/json" style="display:none">' +
+      '<span class="muted" id="rosterUploadHint"></span>' +
+      '</div></div>' +
+      '<div class="card"><h2>名单列表</h2>' +
+      (state.rosters.length ? '<div class="table-wrap"><table><thead><tr>' +
+        '<th>名称</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>' +
+        '</tr></thead><tbody>' +
+        state.rosters.map(function (r) {
+          return '<tr><td><strong>' + esc(r.title) + '</strong><div class="muted mono" style="font-size:12px">' + esc(r.id) + '</div></td>' +
+            '<td class="break">' + esc(r.filename) + '</td>' +
+            '<td class="nowrap">' + esc(fmtSize(r.size)) + '</td>' +
+            '<td class="nowrap">' + esc(fmtTime(r.updated_at)) + '</td>' +
+            '<td class="nowrap"><a class="btn secondary small" style="text-decoration:none;display:inline-block" href="/api/admin/rosters/' + encodeURIComponent(r.id) + '/download">下载</a> ' +
+            '<button class="btn danger small" data-del-roster="' + esc(r.id) + '">删除</button></td></tr>';
+        }).join('') +
+        '</tbody></table></div>' : '<div class="empty">学生名单库为空，点击上方“上传名单”添加</div>') +
+      '</div>';
+    el.innerHTML = html;
+    var fileInput = $('rosterFile');
+    $('rosterUploadBtn').addEventListener('click', function () {
+      fileInput.value = '';
+      fileInput.click();
+    });
+    fileInput.addEventListener('change', async function () {
+      var f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      var btn = $('rosterUploadBtn');
+      btn.disabled = true;
+      btn.textContent = '上传中…';
+      $('rosterUploadHint').textContent = f.name;
+      try {
+        await uploadRoster(f);
+        toast('学生名单已上传：' + f.name);
+        loadRosters();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '上传名单';
+        toast(e.message || '上传失败', true);
+      }
+    });
+    el.querySelectorAll('button[data-del-roster]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        if (!confirm('删除后教师机将无法从数据中心拉取该名单，确定删除？')) return;
+        try {
+          await api('DELETE', '/api/admin/rosters/' + encodeURIComponent(btn.dataset.delRoster));
+          toast('已删除');
+          loadRosters();
+        } catch (e) { toast(e.message, true); }
+      });
+    });
+  }
+
+  async function uploadRoster(file) {
+    var fd = new FormData();
+    fd.append('file', file, file.name);
+    var res = await fetch('/api/admin/rosters', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': state.csrf }, body: fd
+    });
+    var json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    if (res.status === 401) { showLogin(); throw new Error((json && json.message) || '登录已过期'); }
+    if (!json) throw new Error('上传失败（HTTP ' + res.status + '）');
+    if (json.code !== 0) throw new Error(json.message || '上传失败');
+    return json.data;
+  }
+
   // ---------- 系统设置 ----------
   function renderSettings() {
     var me = state.me || {};
@@ -899,7 +989,7 @@
       '<div id="backupResult" class="hint" style="margin-top:10px"></div>' +
       '</div>' +
       '<div class="card" style="border-color: #fecaca"><h2 style="color: var(--danger)">危险操作</h2>' +
-      '<div class="hint" style="margin-bottom:12px">删除所有上报成绩、上报批次日志、学校与机房登记信息以及试卷库中的试卷。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。</div>' +
+      '<div class="hint" style="margin-bottom:12px">删除所有上报成绩、上报批次日志、学校与机房登记信息以及试卷库、学生名单库中的文件。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。</div>' +
       '<button class="btn danger-solid" id="clearDataBtn">删除所有数据</button>' +
       '</div>' +
       '<div class="card"><h2>关于</h2>' +
@@ -934,7 +1024,7 @@
     $('modalRoot').innerHTML = '<div class="modal-mask" id="clearMask"><div class="modal" style="max-width:520px">' +
       '<div class="modal-head"><h2 style="color: var(--danger)">删除所有数据</h2><button class="btn secondary small" id="closeClear">关闭</button></div>' +
       '<div class="modal-body">' +
-      '<div class="hint" style="margin-bottom:12px">将永久删除全部上报成绩、上报批次日志、学校与机房登记信息和试卷库试卷，管理员账号不受影响。此操作不可恢复，建议先到「数据库备份」备份。</div>' +
+      '<div class="hint" style="margin-bottom:12px">将永久删除全部上报成绩、上报批次日志、学校与机房登记信息以及试卷库、学生名单库中的文件，管理员账号不受影响。此操作不可恢复，建议先到「数据库备份」备份。</div>' +
       '<div class="field" style="margin-bottom:14px"><label>请输入「删除所有数据」以确认</label>' +
       '<input type="text" class="w-full" id="clearConfirm" autocomplete="off" placeholder="删除所有数据"></div>' +
       '<button class="btn danger-solid" id="clearConfirmBtn" disabled>确认删除所有数据</button>' +
@@ -952,7 +1042,7 @@
       try {
         var r = await api('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' });
         closeModal();
-        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、机房 ' + r.tokens + ' 个、试卷 ' + (r.papers || 0) + ' 份）');
+        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、机房 ' + r.tokens + ' 个、试卷 ' + (r.papers || 0) + ' 份、名单 ' + (r.rosters || 0) + ' 份）');
       } catch (e) {
         btn.disabled = false;
         btn.textContent = '确认删除所有数据';

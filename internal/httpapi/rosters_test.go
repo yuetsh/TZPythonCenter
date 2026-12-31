@@ -1,0 +1,128 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func (e *testEnv) uploadRoster(filename string, data []byte) (int, map[string]any) {
+	e.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		e.t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/admin/rosters", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", e.csrf)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatalf("upload roster: %v", err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestRosterLibrary(t *testing.T) {
+	env := setup(t)
+	env.login()
+
+	// 无机房列的 CSV 名单
+	csvData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机2班\n")
+	st, out := env.uploadRoster("全校学生名单.csv", csvData)
+	if st != http.StatusOK {
+		t.Fatalf("upload csv status=%d out=%v", st, out)
+	}
+	roster, _ := out["data"].(map[string]any)
+	rosterID, _ := roster["id"].(string)
+	if rosterID == "" || roster["title"] != "全校学生名单" || roster["filename"] != "全校学生名单.csv" {
+		t.Fatalf("upload csv unexpected: %v", roster)
+	}
+
+	// JSON 名单
+	jsonData := []byte(`[{"exam_no":"S003","name":"王五"}]`)
+	st, out = env.uploadRoster("转学名单.json", jsonData)
+	if st != http.StatusOK {
+		t.Fatalf("upload json status=%d out=%v", st, out)
+	}
+
+	// 非法文件被拒绝
+	if st, _ := env.uploadRoster("bad.txt", []byte("x")); st != http.StatusBadRequest {
+		t.Fatalf("invalid upload status=%d, want 400", st)
+	}
+	if st, _ := env.uploadRoster("bad.json", []byte(`{}`)); st != http.StatusBadRequest {
+		t.Fatalf("invalid json roster status=%d, want 400", st)
+	}
+
+	// 公开列表
+	resp, err := http.Get(env.srv.URL + "/api/rosters")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listOut struct {
+		Code int `json:"code"`
+		Data struct {
+			Rosters []struct {
+				ID       string `json:"id"`
+				Title    string `json:"title"`
+				Filename string `json:"filename"`
+				Size     int64  `json:"size"`
+			} `json:"rosters"`
+		} `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listOut)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || listOut.Code != 0 || len(listOut.Data.Rosters) != 2 {
+		t.Fatalf("public rosters unexpected: status=%d out=%+v", resp.StatusCode, listOut)
+	}
+	found := false
+	for _, r := range listOut.Data.Rosters {
+		if r.ID == rosterID && r.Title == "全校学生名单" && r.Size == int64(len(csvData)) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("uploaded roster not in public list: %+v", listOut.Data.Rosters)
+	}
+
+	// 公开下载
+	resp, err = http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !bytes.Equal(got, csvData) {
+		t.Fatalf("download status=%d body=%q", resp.StatusCode, got)
+	}
+	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
+	}
+
+	// 删除后下载 404
+	if st, out := env.adminJSON("DELETE", "/api/admin/rosters/"+rosterID, nil); st != http.StatusOK {
+		t.Fatalf("delete status=%d out=%v", st, out)
+	}
+	resp, err = http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("download after delete status=%d, want 404", resp.StatusCode)
+	}
+}

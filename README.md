@@ -87,6 +87,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
    - 上报时机：`after_grading`（阅卷完成后上报，默认）或 `on_submit`（提交即上报）
 2. 教师机每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。
 3. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）。
+4. 学生名单共享：中心管理台「学生名单库」可上传 `.csv` / `.json` 名单文件（名单通常不含机房信息）；教师机在「学生名单 → 从数据中心拉取」中拉取并导入本机，无外网时也可在该弹窗中直接上传本地名单。
 
 ### 上报接口
 
@@ -198,6 +199,23 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 
 管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}/download`、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。
 
+### 公开学生名单库接口
+
+教师机可通过以下公开只读接口拉取中心「学生名单库」中的名单：
+
+```
+GET /api/rosters                      # 名单列表（不含文件内容）
+GET /api/rosters/{id}/download        # 下载名单原始文件（.csv / .json，attachment）
+```
+
+`GET /api/rosters` 响应示例：
+
+```json
+{"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
+```
+
+管理端接口：「学生名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv` 或 `.json`（单个 ≤ 10 MB），名称自动取文件名（去扩展名）。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试。
+
 ## 管理台功能
 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
@@ -205,6 +223,7 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 - **上报批次**：最近 100 条上报/拒绝记录
 - **学校与机房**：查看由免码上报自动登记的学校机房，可手动添加/编辑/删除
 - **试卷库**：上传/下载/删除共享试卷（`.json` / `.zip`，含图片），供教师机拉取导入
+- **学生名单库**：上传/下载/删除共享学生名单（`.csv` / `.json`），供教师机拉取导入
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
 管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。
@@ -222,6 +241,7 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 - `report_batches`：上报批次日志（成功/拒绝）
 - `report_tokens`：上报令牌
 - `papers`：试卷库（试卷原始文件内容存于 `content` BLOB）
+- `rosters`：学生名单库（名单原始文件内容存于 `content` BLOB）
 - `admins` / `sessions`：管理员与会话
 
 ## 目录结构
@@ -235,7 +255,7 @@ internal/auth/           bcrypt、随机令牌、CSRF、UUID
 internal/model/          上报数据结构
 internal/service/        上报校验/落库、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
-migrations/              数据库迁移脚本（0005 起含 papers 试卷库表）
+migrations/              数据库迁移脚本（0005/0006 起含 papers 试卷库、rosters 学生名单库表）
 web/admin.html           内嵌管理界面（单文件，原生 JS）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本

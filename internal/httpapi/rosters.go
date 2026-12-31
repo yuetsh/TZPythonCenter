@@ -1,0 +1,89 @@
+package httpapi
+
+import (
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+// ---------- 公开学生名单库接口（供教师机拉取） ----------
+
+func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListRosters()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, map[string]any{"rosters": list})
+}
+
+func (s *Server) publicRosterDownload(w http.ResponseWriter, r *http.Request) {
+	roster, data, err := s.svc.GetRoster(chi.URLParam(r, "id"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	name := roster.Filename
+	if name == "" {
+		name = roster.Title
+	}
+	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+// ---------- 管理端学生名单库接口 ----------
+
+func (s *Server) adminListRosters(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListRosters()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
+	const maxSize = 10 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxSize+2<<20)
+	if err := r.ParseMultipartForm(2 << 20); err != nil {
+		fail(w, http.StatusBadRequest, 40001, "名单文件过大（最大 10 MB）或格式错误")
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "请选择要上传的学生名单文件")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "读取文件失败")
+		return
+	}
+	if len(data) > maxSize {
+		fail(w, http.StatusBadRequest, 40001, "名单文件不能超过 10 MB")
+		return
+	}
+	roster, err := s.svc.CreateRoster(hdr.Filename, data)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, roster)
+}
+
+func (s *Server) adminDeleteRoster(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteRoster(chi.URLParam(r, "id")); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, nil)
+}
