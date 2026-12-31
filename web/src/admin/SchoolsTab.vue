@@ -25,7 +25,7 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>机房</th><th class="nowrap">创建时间</th><th>操作</th></tr>
+            <tr><th>学校</th><th>机房</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="sc in schools" :key="sc.name">
@@ -34,7 +34,6 @@
                 <div class="room-list">
                   <div v-for="t in roomsOf(sc.name)" :key="t.id" class="room-item">
                     <span class="room-name">{{ tokenRoomName(t) }}</span>
-                    <span class="room-meta">最近使用：{{ fmtDateTime(t.last_used_at) || '—' }} · 创建：{{ fmtDateTime(t.created_at) || '—' }}</span>
                     <n-button size="small" @click="openRoomEdit(t)">编辑</n-button>
                     <n-button size="small" type="error" secondary @click="removeRoom(t)">删除</n-button>
                   </div>
@@ -45,7 +44,6 @@
                   <n-button size="small" type="primary" @click="addRoom(sc.name)">添加机房</n-button>
                 </div>
               </td>
-              <td class="nowrap">{{ fmtDateTime(sc.created_at) || '—' }}</td>
               <td class="nowrap">
                 <div class="actions">
                   <n-button size="small" @click="openSchoolEdit(sc.name)">编辑</n-button>
@@ -59,13 +57,11 @@
                 <div class="room-list">
                   <div v-for="t in o.rooms" :key="t.id" class="room-item">
                     <span class="room-name">{{ tokenRoomName(t) }}</span>
-                    <span class="room-meta">最近使用：{{ fmtDateTime(t.last_used_at) || '—' }} · 创建：{{ fmtDateTime(t.created_at) || '—' }}</span>
                     <n-button size="small" @click="openRoomEdit(t)">编辑</n-button>
                     <n-button size="small" type="error" secondary @click="removeRoom(t)">删除</n-button>
                   </div>
                 </div>
               </td>
-              <td class="nowrap">—</td>
               <td class="nowrap">—</td>
             </tr>
           </tbody>
@@ -115,7 +111,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, onMounted } from 'vue'
-import { adminApi, fmtDateTime } from '../shared/api'
+import { adminApi } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()
