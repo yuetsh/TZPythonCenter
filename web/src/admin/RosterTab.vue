@@ -5,29 +5,30 @@
     <div class="panel">
       <h3>上传{{ label }}</h3>
       <div class="form-hint" style="margin-bottom: 12px">
-        上传 <b>.csv</b> 或 <b>.json</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。名单按学校维护，上传后该校教师机可在管理台「{{ pullPath }}」中拉取并导入本机名单。
+        上传 <b>.csv</b> 或 <b>.json</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。
         <template v-if="isTeacher">
-          教师名单通常是一张覆盖全部学校的表，可勾选“上传到全部学校”，由系统为每所学校各存一份，教师机导入时按「学校」列只保留本校教师。
+          教师名单库只维护一份覆盖全部学校的名单文件，上传后各校教师机可在管理台「{{ pullPath }}」中拉取，导入时按「学校」列只保留本校教师。
+        </template>
+        <template v-else>
+          名单按学校维护，上传后该校教师机可在管理台「{{ pullPath }}」中拉取并导入本机名单。
         </template>
       </div>
       <div class="row" style="gap: 12px; flex-wrap: wrap; align-items: center">
         <n-select
+          v-if="!isTeacher"
           v-model:value="uploadSchool"
           :options="uploadSchoolOptions"
-          :disabled="allSchools || schools.length === 0"
+          :disabled="schools.length === 0"
           placeholder="选择所属学校"
           style="width: 280px; max-width: 100%"
         />
-        <n-checkbox v-if="isTeacher" v-model:checked="allSchools" :disabled="schools.length === 0">
-          上传到全部学校（{{ schools.length }} 所）
-        </n-checkbox>
-        <n-button type="primary" :loading="uploading" :disabled="uploading || schools.length === 0 || (!allSchools && !uploadSchool)" @click="triggerUpload">
+        <n-button type="primary" :loading="uploading" :disabled="uploading || (!isTeacher && (schools.length === 0 || !uploadSchool))" @click="triggerUpload">
           {{ uploading ? '上传中…' : '上传名单' }}
         </n-button>
         <span class="muted">{{ uploadHint }}</span>
         <input ref="fileInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onFileChange" />
       </div>
-      <div v-if="schools.length === 0" class="form-hint" style="margin-top: 10px">
+      <div v-if="!isTeacher && schools.length === 0" class="form-hint" style="margin-top: 10px">
         尚未添加学校，请先到「学校与机房」添加学校后再上传名单。
       </div>
     </div>
@@ -68,7 +69,7 @@
           </thead>
           <tbody>
             <tr v-for="(e, idx) in pagedEntries" :key="idx">
-              <td><b>{{ e.school || '未归属学校' }}</b></td>
+              <td><b>{{ schoolLabel(e.school) }}</b></td>
               <td v-if="showClass">{{ e.class_name || '—' }}</td>
               <td>{{ e.name || '—' }}</td>
               <td v-if="showExamNo" class="mono">{{ e.exam_no || '—' }}</td>
@@ -94,7 +95,7 @@
           </thead>
           <tbody>
             <tr v-for="r in list" :key="r.id">
-              <td><b>{{ r.school || '未归属学校' }}</b></td>
+              <td><b>{{ schoolLabel(r.school) }}</b></td>
               <td>{{ r.title }}</td>
               <td class="break">{{ r.filename }}</td>
               <td class="nowrap">{{ fmtSize(r.size) }}</td>
@@ -132,7 +133,6 @@ const uploading = ref(false)
 const uploadHint = ref('')
 const error = ref('')
 const uploadSchool = ref<string | null>(null)
-const allSchools = ref(false)
 const filterSchool = ref<string>(ALL)
 const filterClass = ref<string>(ALL)
 const filterQuery = ref('')
@@ -214,13 +214,17 @@ async function load() {
   }
 }
 
+function schoolLabel(school: string) {
+  if (school) return school
+  return isTeacher.value ? '全部学校' : '未归属学校'
+}
+
 function openFiles() {
   showFiles.value = true
 }
 
 function triggerUpload() {
-  if (schools.value.length === 0) return
-  if (!allSchools.value && !uploadSchool.value) {
+  if (!isTeacher.value && (schools.value.length === 0 || !uploadSchool.value)) {
     fb.error('请先选择所属学校')
     return
   }
@@ -238,14 +242,12 @@ async function onFileChange(ev: Event) {
     const fd = new FormData()
     fd.append('file', f, f.name)
     fd.append('kind', props.kind)
-    if (allSchools.value) {
-      fd.append('all_schools', '1')
-    } else {
+    if (!isTeacher.value) {
       fd.append('school', uploadSchool.value || '')
     }
     await adminApi('POST', '/api/admin/rosters', fd)
-    if (allSchools.value) {
-      fb.ok(`${label.value}已上传到全部 ${schools.value.length} 所学校：${f.name}`)
+    if (isTeacher.value) {
+      fb.ok(`${label.value}已上传：${f.name}`)
     } else {
       fb.ok(`${label.value}已上传到「${uploadSchool.value}」：${f.name}`)
     }
@@ -273,7 +275,6 @@ watch(
   () => props.kind,
   () => {
     uploadHint.value = ''
-    allSchools.value = false
     filterSchool.value = ALL
     filterClass.value = ALL
     filterQuery.value = ''

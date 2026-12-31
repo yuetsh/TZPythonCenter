@@ -121,18 +121,28 @@ func newRoster(school, kind, filename string, data []byte) Roster {
 	}
 }
 
-// CreateRoster 保存一份名单到指定学校的名单库，供该校教师机拉取。
+// CreateRoster 保存一份名单到名单库。
+// 学生名单归属指定学校，供该校教师机拉取；教师名单是全局唯一一份（school 为空），
+// 各校教师机拉取后在导入时按「学校」列只保留本校教师。
 func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Roster, error) {
-	school = strings.TrimSpace(school)
-	if school == "" {
-		return Roster{}, badRequest("请选择名单所属学校")
-	}
-	exists, err := s.schoolExists(school)
+	kind, err := NormalizeRosterKind(kind)
 	if err != nil {
 		return Roster{}, err
 	}
-	if !exists {
-		return Roster{}, badRequest("学校不存在，请先在「学校与机房」中添加学校")
+	school = strings.TrimSpace(school)
+	if kind == RosterKindTeacher {
+		school = ""
+	} else {
+		if school == "" {
+			return Roster{}, badRequest("请选择名单所属学校")
+		}
+		exists, err := s.schoolExists(school)
+		if err != nil {
+			return Roster{}, err
+		}
+		if !exists {
+			return Roster{}, badRequest("学校不存在，请先在「学校与机房」中添加学校")
+		}
 	}
 	kind, label, filename, err := validateRosterPayload(kind, filename, data)
 	if err != nil {
@@ -147,57 +157,9 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 	return r, nil
 }
 
-// CreateRosterAllSchools 将同一份名单分别保存到每所学校下。
-// 教师名单通常是一张覆盖全部学校的表，由各校教师机拉取本校那份后在导入时按「学校」列过滤。
-func (s *Service) CreateRosterAllSchools(kind, filename string, data []byte) ([]Roster, error) {
-	kind, label, filename, err := validateRosterPayload(kind, filename, data)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.db.Query(`SELECT name FROM schools ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(names) == 0 {
-		return nil, badRequest("尚未添加学校，请先在「学校与机房」中添加学校")
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	out := make([]Roster, 0, len(names))
-	for _, name := range names {
-		r := newRoster(name, kind, filename, data)
-		if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, data, r.CreatedAt, r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	s.logf("%s已入库到 %d 所学校: %s (%s, %d bytes)", label, len(out), out[0].Title, out[0].Filename, out[0].Size)
-	return out, nil
-}
-
 // ListRosters 返回名单库列表（按最近更新倒序，不含文件内容）。
-// school 非空时只返回该校名单（不包含未归属的旧数据）；kind 非空时只返回对应类型；
-// 两者都为空时返回全部（管理端使用）。
+// school 非空时只返回该校学生名单；教师名单为全局共享，不受 school 过滤。
+// kind 非空时只返回对应类型；两者都为空时返回全部（管理端使用）。
 func (s *Service) ListRosters(school, kind string) ([]Roster, error) {
 	school = strings.TrimSpace(school)
 	kind = strings.ToLower(strings.TrimSpace(kind))
@@ -211,8 +173,15 @@ func (s *Service) ListRosters(school, kind string) ([]Roster, error) {
 	var where []string
 	var args []any
 	if school != "" {
-		where = append(where, `school=?`)
-		args = append(args, school)
+		if kind == RosterKindTeacher {
+			// 教师名单为全局共享，不按学校过滤
+		} else if kind == "" {
+			where = append(where, `(school=? OR kind=?)`)
+			args = append(args, school, RosterKindTeacher)
+		} else {
+			where = append(where, `school=?`)
+			args = append(args, school)
+		}
 	}
 	if kind != "" {
 		where = append(where, `kind=?`)
