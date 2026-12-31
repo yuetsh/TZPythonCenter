@@ -19,12 +19,17 @@
 
     <div class="panel" v-if="info">
       <div class="panel-title-row">
-        <h3>各学校学生上报情况</h3>
+        <div>
+          <h3>各学校学生上报情况</h3>
+          <div class="form-hint" style="margin-top: 2px">点击“查看详情”可查看该校各班级及每名学生的上报情况。</div>
+        </div>
+        <n-button size="small" @click="load">刷新</n-button>
       </div>
-      <div class="table-wrap">
+      <div v-if="loading && statusRows.length === 0" class="empty">加载中…</div>
+      <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>班级数</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th></tr>
+            <tr><th>学校</th><th>班级数</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="s in schoolStats" :key="s.school">
@@ -34,94 +39,13 @@
               <td>{{ s.reported }}</td>
               <td>{{ s.unreported }}</td>
               <td>{{ pct(s.reported, s.students) }}</td>
-            </tr>
-            <tr v-if="schoolStats.length === 0"><td colspan="6" class="empty">暂无名单数据</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-title-row">
-        <div>
-          <h3>班级上报情况</h3>
-          <div class="form-hint" style="margin-top: 2px">按学校 + 班级统计学生名单与已上报人数；点击下方明细可按班级、姓名查看个人。</div>
-        </div>
-        <div class="row" style="gap: 8px; align-items: center">
-          <span class="badge info">{{ classGroups.length }} 个班级</span>
-        </div>
-      </div>
-      <div class="toolbar">
-        <n-select v-model:value="filterSchool" :options="schoolOptions" style="width: 240px" />
-        <span class="grow"></span>
-        <n-button size="small" @click="load">刷新</n-button>
-      </div>
-      <div v-if="loading" class="empty">加载中…</div>
-      <div v-else class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>学校</th><th>班级</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="c in classGroups" :key="c.key">
-              <td><b>{{ schoolLabel(c.school) }}</b></td>
-              <td>{{ c.className || '—' }}</td>
-              <td>{{ c.students }}</td>
-              <td>{{ c.reported }}</td>
-              <td>{{ c.students - c.reported }}</td>
-              <td>{{ pct(c.reported, c.students) }}</td>
-            </tr>
-            <tr v-if="classGroups.length === 0"><td colspan="6" class="empty">暂无学生名单</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-title-row">
-        <div>
-          <h3>学生上报明细</h3>
-          <div class="form-hint" style="margin-top: 2px">按准考证号匹配上报记录，多场次考试只标记为已上报一次。</div>
-        </div>
-        <div class="row" style="gap: 8px; align-items: center">
-          <span class="badge info">{{ filteredStudents.length }} 人 · 已上报 {{ filteredReportedCount }}</span>
-        </div>
-      </div>
-      <div class="toolbar">
-        <n-select v-model:value="filterSchool" :options="schoolOptions" style="width: 200px" />
-        <n-select v-model:value="filterClass" :options="classOptions" style="width: 160px" />
-        <n-select v-model:value="filterState" :options="stateOptions" style="width: 130px" />
-        <n-input v-model:value="filterQuery" placeholder="姓名 / 准考证号" clearable style="width: 200px" />
-        <span class="grow"></span>
-        <n-button size="small" @click="load">刷新</n-button>
-      </div>
-      <div v-if="loading" class="empty">加载中…</div>
-      <div v-else-if="statusRows.length === 0" class="empty">暂无学生名单</div>
-      <div v-else-if="filteredStudents.length === 0" class="empty">没有符合条件的学生</div>
-      <div v-else class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>最近上报时间</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="(r, idx) in pagedStudents" :key="idx">
-              <td><b>{{ schoolLabel(r.school) }}</b></td>
-              <td>{{ r.class_name || '—' }}</td>
-              <td>{{ r.name || '—' }}</td>
-              <td class="mono">{{ r.exam_no || '—' }}</td>
-              <td>
-                <span v-if="r.reported" class="badge ok">已上报</span>
-                <span v-else class="badge warn">未上报</span>
+              <td class="nowrap">
+                <n-button size="small" @click="openDetail(s.school)">查看详情</n-button>
               </td>
-              <td>{{ fmtDateTime(r.last_reported_at) || '—' }}</td>
             </tr>
+            <tr v-if="schoolStats.length === 0"><td colspan="7" class="empty">暂无名单数据</td></tr>
           </tbody>
         </table>
-      </div>
-      <div v-if="!loading && filteredStudents.length > 0" class="pagination">
-        <span>共 {{ filteredStudents.length }} 人，第 {{ page }} / {{ pages }} 页</span>
-        <n-button size="small" :disabled="page <= 1" @click="page--">上一页</n-button>
-        <n-button size="small" :disabled="page >= pages" @click="page++">下一页</n-button>
       </div>
     </div>
 
@@ -156,6 +80,86 @@
       <h3>最近上报批次</h3>
       <BatchesTable :list="info.recent_batches || []" />
     </div>
+
+    <n-modal
+      v-model:show="showDetail"
+      preset="card"
+      :title="schoolLabel(detailSchool) + ' · 学生上报详情'"
+      style="max-width: 1080px; width: calc(100% - 32px)"
+    >
+      <div class="panel-title-row" style="margin-bottom: 10px">
+        <div class="row" style="gap: 8px; align-items: center; flex-wrap: wrap">
+          <span class="badge info">{{ detailRows.length }} 人 · {{ detailReportedCount }} 人已上报</span>
+          <span class="badge" :class="detailRows.length && detailReportedCount < detailRows.length ? 'warn' : 'ok'">
+            上报率 {{ pct(detailReportedCount, detailRows.length) }}
+          </span>
+        </div>
+      </div>
+
+      <h4 style="margin: 0 0 8px">班级上报情况</h4>
+      <div v-if="classGroups.length === 0" class="empty">暂无学生名单</div>
+      <div v-else class="table-wrap" style="margin-bottom: 16px">
+        <table>
+          <thead>
+            <tr><th>班级</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th></tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="c in classGroups"
+              :key="c.className"
+              :style="{ cursor: 'pointer', background: detailClass === c.className ? '#eef2ff' : '' }"
+              title="点击筛选下方学生明细"
+              @click="detailClass = detailClass === c.className ? ALL : c.className"
+            >
+              <td><b>{{ c.className || '未分班' }}</b></td>
+              <td>{{ c.students }}</td>
+              <td>{{ c.reported }}</td>
+              <td>{{ c.students - c.reported }}</td>
+              <td>{{ pct(c.reported, c.students) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-title-row" style="margin-bottom: 8px">
+        <h4 style="margin: 0">学生上报明细</h4>
+        <div class="row" style="gap: 8px; align-items: center">
+          <span class="badge info">{{ filteredStudents.length }} 人 · 已上报 {{ filteredReportedCount }}</span>
+        </div>
+      </div>
+      <div class="form-hint" style="margin-bottom: 10px">按准考证号匹配上报记录，多场次考试只标记为已上报一次。</div>
+      <div class="toolbar">
+        <n-select v-model:value="detailClass" :options="classOptions" style="width: 160px" />
+        <n-select v-model:value="detailState" :options="stateOptions" style="width: 130px" />
+        <n-input v-model:value="detailQuery" placeholder="姓名 / 准考证号" clearable style="width: 200px" />
+      </div>
+      <div v-if="detailRows.length === 0" class="empty">暂无学生名单</div>
+      <div v-else-if="filteredStudents.length === 0" class="empty">没有符合条件的学生</div>
+      <div v-else class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>最近上报时间</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(r, idx) in pagedStudents" :key="idx">
+              <td>{{ r.class_name || '—' }}</td>
+              <td>{{ r.name || '—' }}</td>
+              <td class="mono">{{ r.exam_no || '—' }}</td>
+              <td>
+                <span v-if="r.reported" class="badge ok">已上报</span>
+                <span v-else class="badge warn">未上报</span>
+              </td>
+              <td>{{ fmtDateTime(r.last_reported_at) || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="filteredStudents.length > 0" class="pagination">
+        <span>共 {{ filteredStudents.length }} 人，第 {{ page }} / {{ pages }} 页</span>
+        <n-button size="small" :disabled="page <= 1" @click="page--">上一页</n-button>
+        <n-button size="small" :disabled="page >= pages" @click="page++">下一页</n-button>
+      </div>
+    </n-modal>
   </div>
 </template>
 
@@ -173,10 +177,11 @@ const statusRows = ref<any[]>([])
 const error = ref('')
 const loading = ref(false)
 
-const filterSchool = ref<string>(ALL)
-const filterClass = ref<string>(ALL)
-const filterState = ref<string>('all')
-const filterQuery = ref('')
+const showDetail = ref(false)
+const detailSchool = ref('')
+const detailClass = ref<string>(ALL)
+const detailState = ref('all')
+const detailQuery = ref('')
 const page = ref(1)
 
 const stateOptions = [
@@ -221,22 +226,15 @@ const classCountBySchool = computed(() => {
   return out
 })
 
-const schoolOptions = computed(() => {
-  const names = new Set<string>()
-  for (const s of info.value?.school_student_stats || []) if (s.school) names.add(s.school)
-  for (const r of statusRows.value) if (r.school) names.add(r.school)
-  const sorted = [...names].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-  return [{ label: '全部学校', value: ALL }, ...sorted.map((name) => ({ label: name, value: name }))]
-})
+const detailRows = computed(() =>
+  statusRows.value.filter((r) => (r.school || '') === (detailSchool.value || '')),
+)
 
-const statusBySchool = computed(() => {
-  if (filterSchool.value === ALL) return statusRows.value
-  return statusRows.value.filter((r) => (r.school || '') === filterSchool.value)
-})
+const detailReportedCount = computed(() => detailRows.value.filter((r) => r.reported).length)
 
 const classOptions = computed(() => {
   const names = new Set<string>()
-  for (const r of statusBySchool.value) names.add(r.class_name || '')
+  for (const r of detailRows.value) names.add(r.class_name || '')
   const sorted = [...names].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
   return [
     { label: '全部班级', value: ALL },
@@ -245,34 +243,29 @@ const classOptions = computed(() => {
 })
 
 const classGroups = computed(() => {
-  const map = new Map<string, { key: string; school: string; className: string; students: number; reported: number }>()
-  for (const r of statusBySchool.value) {
-    const school = r.school || ''
+  const map = new Map<string, { className: string; students: number; reported: number }>()
+  for (const r of detailRows.value) {
     const className = r.class_name || ''
-    const key = school + '\x00' + className
-    let g = map.get(key)
+    let g = map.get(className)
     if (!g) {
-      g = { key, school, className, students: 0, reported: 0 }
-      map.set(key, g)
+      g = { className, students: 0, reported: 0 }
+      map.set(className, g)
     }
     g.students++
     if (r.reported) g.reported++
   }
   const out = [...map.values()]
-  out.sort((a, b) => {
-    if (a.school !== b.school) return a.school.localeCompare(b.school, 'zh-CN')
-    return a.className.localeCompare(b.className, 'zh-CN', { numeric: true })
-  })
+  out.sort((a, b) => a.className.localeCompare(b.className, 'zh-CN', { numeric: true }))
   return out
 })
 
 const filteredStudents = computed(() => {
-  const q = filterQuery.value.trim().toLowerCase()
-  return statusBySchool.value
-    .filter((r) => filterClass.value === ALL || (r.class_name || '') === filterClass.value)
+  const q = detailQuery.value.trim().toLowerCase()
+  return detailRows.value
+    .filter((r) => detailClass.value === ALL || (r.class_name || '') === detailClass.value)
     .filter((r) => {
-      if (filterState.value === 'reported') return !!r.reported
-      if (filterState.value === 'unreported') return !r.reported
+      if (detailState.value === 'reported') return !!r.reported
+      if (detailState.value === 'unreported') return !r.reported
       return true
     })
     .filter((r) => {
@@ -285,11 +278,16 @@ const filteredReportedCount = computed(() => filteredStudents.value.filter((r) =
 const pages = computed(() => Math.max(1, Math.ceil(filteredStudents.value.length / PAGE_SIZE)))
 const pagedStudents = computed(() => filteredStudents.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
 
-watch([filterSchool], () => {
-  filterClass.value = ALL
+function openDetail(school: string) {
+  detailSchool.value = school || ''
+  detailClass.value = ALL
+  detailState.value = 'all'
+  detailQuery.value = ''
   page.value = 1
-})
-watch([filterClass, filterState, filterQuery], () => {
+  showDetail.value = true
+}
+
+watch([detailClass, detailState, detailQuery], () => {
   page.value = 1
 })
 watch(pages, (p) => {
