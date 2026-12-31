@@ -90,7 +90,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
    - 上报时机：`after_grading`（阅卷完成后上报，默认）或 `on_submit`（提交即上报）
 2. 教师机每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。
 3. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）。
-4. 名单共享：中心管理台「学生名单库」/「教师名单库」可上传 `.csv` / `.json` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）；教师机在「学生名单 → 从数据中心拉取 / 拉取教师名单」中拉取并导入本机，无外网时也可在该弹窗中直接上传本地名单。
+4. 名单共享：中心管理台「学生名单库」/「教师名单库」按学校维护 `.csv` / `.json` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）；教师机按本机学校拉取本校名单并导入（教师机未设置本机学校时无法拉取）；无外网时也可在该弹窗中直接上传本地名单。
 
 ### 上报接口
 
@@ -203,29 +203,29 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 
 ### 公开名单库接口
 
-教师机可通过以下公开只读接口拉取中心「学生名单库」/「教师名单库」中的名单：
+教师机可通过以下公开只读接口拉取本校「学生名单库」/「教师名单库」中的名单：
 
 ```
-GET /api/rosters?kind=student|teacher  # 名单列表（不带 kind 返回全部；不含文件内容）
-GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json，attachment）
+GET /api/rosters?school=<学校>&kind=student|teacher  # 必须带 school，只返回该校名单（不带 kind 返回该校全部类型；不含文件内容）
+GET /api/rosters/{id}/download                       # 下载名单原始文件（.csv / .json，attachment）
 ```
 
-`GET /api/rosters` 响应示例：
+缺 `school` 参数返回 400。`GET /api/rosters?school=椒江二职` 响应示例：
 
 ```json
-{"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","kind":"student","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
+{"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","school":"椒江二职","kind":"student","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv` 或 `.json`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。
+管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv` 或 `.json`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，`school` 表单字段为所属学校（必须已存在），名称自动取文件名（去扩展名）。教师名单通常是一张覆盖全部学校的表：表单可传 `all_schools=1` 由系统为每所学校各存一份（不传 `school`），教师机拉取本校那份后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新名单的学校名称；学校下还有名单时不能删除学校。
 
 ## 管理台功能
 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
-- **学校与机房**：先添加学校，再选择学校添加机房（免码上报也会自动登记学校与机房）；学校可编辑/删除（下有机房或已有上报数据时不能删除），机房可编辑/删除
+- **学校与机房**：先添加学校，再选择学校添加机房（免码上报也会自动登记学校与机房）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除
 - **试卷库**：新建 / 上传 / 预览 / 编辑 / 下载 / 删除共享试卷（支持单选、多选、判断、代码填空、程序题，富文本题干与图片，代码编辑器），与教师机试卷编辑体验一致，供教师机拉取导入
-- **学生名单库 / 教师名单库**：上传/下载/删除共享学生名单与教师名单（`.csv` / `.json`），供教师机拉取导入
+- **学生名单库 / 教师名单库**：按学校上传/下载/删除学生名单与教师名单（`.csv` / `.json`），教师机按本机学校拉取导入；教师名单支持“上传到全部学校”一次复制到各校
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
 管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在）。
@@ -244,7 +244,7 @@ GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：上报令牌 / 机房
 - `papers`：试卷库（试卷原始文件内容存于 `content` BLOB）
-- `rosters`：名单库（`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB）
+- `rosters`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；旧数据 `school` 为空显示为“未归属学校”）
 - `admins` / `sessions`：管理员与会话
 
 ## 目录结构

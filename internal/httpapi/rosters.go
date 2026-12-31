@@ -5,14 +5,21 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
 
 // ---------- 公开名单库接口（供教师机拉取） ----------
 
+// publicRosters 按学校返回名单库列表：教师机必须带上本机学校，只能拉取本校名单。
 func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRosters(r.URL.Query().Get("kind"))
+	school := strings.TrimSpace(r.URL.Query().Get("school"))
+	if school == "" {
+		fail(w, http.StatusBadRequest, 40001, "缺少 school 参数，请先在教师机设置本机学校")
+		return
+	}
+	list, err := s.svc.ListRosters(school, r.URL.Query().Get("kind"))
 	if err != nil {
 		s.respondErr(w, err)
 		return
@@ -42,7 +49,7 @@ func (s *Server) publicRosterDownload(w http.ResponseWriter, r *http.Request) {
 // ---------- 管理端名单库接口 ----------
 
 func (s *Server) adminListRosters(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRosters(r.URL.Query().Get("kind"))
+	list, err := s.svc.ListRosters(r.URL.Query().Get("school"), r.URL.Query().Get("kind"))
 	if err != nil {
 		s.respondErr(w, err)
 		return
@@ -72,7 +79,17 @@ func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, "名单文件不能超过 10 MB")
 		return
 	}
-	roster, err := s.svc.CreateRoster(r.FormValue("kind"), hdr.Filename, data)
+	allSchools := r.FormValue("all_schools")
+	if allSchools == "1" || strings.EqualFold(allSchools, "true") {
+		list, err := s.svc.CreateRosterAllSchools(r.FormValue("kind"), hdr.Filename, data)
+		if err != nil {
+			s.respondErr(w, err)
+			return
+		}
+		ok(w, map[string]any{"rosters": list})
+		return
+	}
+	roster, err := s.svc.CreateRoster(r.FormValue("school"), r.FormValue("kind"), hdr.Filename, data)
 	if err != nil {
 		s.respondErr(w, err)
 		return

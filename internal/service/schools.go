@@ -108,6 +108,9 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 		if _, err := tx.Exec(`UPDATE report_batches SET school=? WHERE school=?`, newName, oldName); err != nil {
 			return School{}, err
 		}
+		if _, err := tx.Exec(`UPDATE rosters SET school=? WHERE school=?`, newName, oldName); err != nil {
+			return School{}, err
+		}
 	}
 	var roomCount int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM report_tokens WHERE school=?`, newName).Scan(&roomCount); err != nil {
@@ -151,6 +154,13 @@ func (s *Service) DeleteSchool(rawName string) error {
 	}
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM report_batches WHERE school=?`, name).Scan(&batchCount); err != nil {
 		return err
+	}
+	var rosterCount int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM rosters WHERE school=?`, name).Scan(&rosterCount); err != nil {
+		return err
+	}
+	if rosterCount > 0 {
+		return badRequest("该学校下还有名单，请先删除名单")
 	}
 	if subCount > 0 || batchCount > 0 {
 		return badRequest("该学校已有历史上报数据，不能删除")
