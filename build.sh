@@ -6,6 +6,14 @@ cd "$(dirname "$0")"
 
 export CGO_ENABLED=0
 
+if [ "${SKIP_WEB:-0}" != "1" ]; then
+  echo "==> 构建前端 (web/dist)"
+  if [ ! -d web/node_modules ]; then
+    (cd web && npm install)
+  fi
+  (cd web && npm run build)
+fi
+
 mkdir -p dist
 
 echo "==> 构建 Linux amd64 可执行文件 ($(go version))"

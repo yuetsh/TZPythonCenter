@@ -1,4 +1,15 @@
-# ---------- 构建阶段 ----------
+# ---------- 前端构建阶段 ----------
+FROM node:20-alpine AS web
+
+WORKDIR /web
+
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+RUN npm run build
+
+# ---------- 后端构建阶段 ----------
 # 服务器只跑在 Linux 容器里，无需为 Win7 兼容而锁定 Go 1.20.14
 FROM golang:1.27.5-alpine AS builder
 
@@ -14,6 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
 COPY . .
+COPY --from=web /web/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags "-s -w" -o /out/tzpythoncenter ./cmd/tzpythoncenter

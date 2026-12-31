@@ -11,6 +11,8 @@ initial_admin_password.txt
 
 # 构建产物（./build.sh 生成）
 dist/
+web/dist/
+web/node_modules/
 
 # 编辑器 / 系统文件
 .idea/

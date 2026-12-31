@@ -3,15 +3,18 @@
 接收各机房教师机端（tzpython）上报的考试成绩数据，集中存储、去重汇总，并通过内嵌 Web 管理台查询与导出。
 
 - 单文件 Go + SQLite（纯 Go 驱动，无 CGO），可运行在 Windows / Linux
-- 内嵌管理界面（无需 Node 构建，无外网依赖）
+- 内嵌管理界面（Vue 3 + Vite + Naive UI 构建后内嵌，运行时无外网依赖）
 - 与 `tzpython/docs/api.md §4 数据上报契约` 完全兼容
 - 服务器不要求兼容 Win7，使用 Go 1.27.5 构建（`go.mod` 声明 `go 1.27.5`）
 
 ## 快速开始
 
 ```bash
-# 构建（需要 Go 工具链，本机 go 1.27.5 已验证通过）
+# 构建（需要 Node 18+ 构建前端、Go 1.27.5 构建后端）
 ./build.sh
+
+# 仅重新构建后端（跳过前端，需已有 web/dist）
+SKIP_WEB=1 ./build.sh
 
 # 直接运行（Linux 示例）
 ./dist/tzpythoncenter-local --data-dir ./data --listen :9000
@@ -248,7 +251,7 @@ GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json
 
 ```
 cmd/tzpythoncenter/      程序入口
-embed.go                 内嵌迁移与 web/admin.html
+embed.go                 内嵌迁移与 web/dist 前端构建产物
 internal/config/         配置与默认路径
 internal/store/          SQLite 打开与迁移
 internal/auth/           bcrypt、随机令牌、CSRF、UUID
@@ -256,7 +259,7 @@ internal/model/          上报数据结构
 internal/service/        上报校验/落库、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
 migrations/              数据库迁移脚本（0005/0006 起含 papers 试卷库、rosters 学生名单库表）
-web/admin.html           内嵌管理界面（单文件，原生 JS）
+web/                     Vue 3 + Vite + Naive UI 前端（src/admin 管理台、src/shared 公共模块）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本
 Dockerfile               容器镜像构建文件

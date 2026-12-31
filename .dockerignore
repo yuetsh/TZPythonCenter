@@ -4,6 +4,8 @@
 .env
 *.md
 dist/
+web/dist/
+web/node_modules/
 data/
 *.db
 *.db-shm

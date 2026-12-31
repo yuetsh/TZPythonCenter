@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,16 +112,16 @@ func (s *Server) routes() {
 		})
 	})
 
-	r.Get("/", s.serveAdmin)
-	r.Get("/admin", s.serveAdmin)
-	r.Get("/admin/*", s.serveAdmin)
+	r.Get("/", s.serveWeb)
+	r.Get("/admin", s.serveWeb)
+	r.Get("/admin/*", s.serveWeb)
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			fail(w, http.StatusNotFound, 40400, "接口不存在")
 			return
 		}
-		s.serveAdmin(w, r)
+		s.serveWeb(w, r)
 	})
 	s.handler = r
 }
@@ -647,13 +649,40 @@ func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{"path": path})
 }
 
-func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
-	data, err := fs.ReadFile(s.webFS, "web/admin.html")
-	if err != nil {
-		http.Error(w, "页面资源缺失", http.StatusInternalServerError)
-		return
+// serveWeb 返回内嵌前端构建产物；非静态文件路径回退到 index.html，由前端路由接管。
+func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if p == "" || p == "admin" || strings.HasPrefix(p, "admin/") {
+		p = "index.html"
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	data, err := fs.ReadFile(s.webFS, p)
+	if err != nil {
+		// 带扩展名的静态资源缺失时返回 404，其余路径回退 SPA 入口
+		if ext := path.Ext(p); ext != "" && ext != ".html" {
+			http.NotFound(w, r)
+			return
+		}
+		data, err = fs.ReadFile(s.webFS, "index.html")
+		if err != nil {
+			http.Error(w, "页面资源缺失", http.StatusInternalServerError)
+			return
+		}
+		p = "index.html"
+	}
+	if p == "index.html" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		ct := mime.TypeByExtension(path.Ext(p))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+		if strings.HasPrefix(p, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+	}
 	_, _ = w.Write(data)
 }
