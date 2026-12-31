@@ -60,6 +60,18 @@ func (s *Service) CreateToken(school, roomName, name, roomID string) (ReportToke
 	if len(roomID) > 64 {
 		return ReportToken{}, badRequest("机房 ID 过长")
 	}
+	if school == "" && roomName != "" {
+		return ReportToken{}, badRequest("请先选择学校")
+	}
+	if school != "" {
+		ok, err := s.schoolExists(school)
+		if err != nil {
+			return ReportToken{}, err
+		}
+		if !ok {
+			return ReportToken{}, badRequest("学校不存在，请先添加学校")
+		}
+	}
 	if name == "" {
 		name = strings.TrimSpace(school + " " + roomName)
 	}
@@ -113,10 +125,17 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	if len(roomName) > 64 {
 		return ReportToken{}, badRequest("机房名称过长")
 	}
+	ok, err := s.schoolExists(school)
+	if err != nil {
+		return ReportToken{}, err
+	}
+	if !ok {
+		return ReportToken{}, badRequest("学校不存在，请先添加学校")
+	}
 	// 检查令牌是否存在
 	var t ReportToken
 	var enabled int
-	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
+	err = s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
 		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
 	if err == sql.ErrNoRows {
 		return ReportToken{}, notFound("令牌不存在")
@@ -214,6 +233,11 @@ func (s *Service) resolveRoomByInfo(rawBody []byte) (*ReportToken, error) {
 
 	reportRoomMu.Lock()
 	defer reportRoomMu.Unlock()
+
+	// 首次上报自动登记学校（先有学校，再有学校下的机房）。
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO schools(name, created_at) VALUES(?,?)`, school, nowStr()); err != nil {
+		return nil, err
+	}
 
 	var t ReportToken
 	var enabled int

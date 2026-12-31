@@ -181,6 +181,8 @@
     total: 0,
     items: [],
     tokens: [],
+    schools: [],
+    roomSchool: '',
     papers: [],
     rosters: []
   };
@@ -674,13 +676,17 @@
     }
   }
 
-  // ---------- 上报令牌 ----------
+  // ---------- 学校与机房 ----------
   async function loadTokens() {
     var el = $('tab-tokens');
     el.innerHTML = '<div class="card"><div class="empty">加载中…</div></div>';
     try {
-      var list = await api('GET', '/api/admin/tokens');
-      state.tokens = list || [];
+      var results = await Promise.all([api('GET', '/api/admin/tokens'), api('GET', '/api/admin/schools')]);
+      state.tokens = results[0] || [];
+      state.schools = results[1] || [];
+      var names = state.schools.map(function (x) { return x.name; });
+      if (state.roomSchool && names.indexOf(state.roomSchool) < 0) state.roomSchool = '';
+      if (!state.roomSchool && names.length) state.roomSchool = names[0];
       renderTokens();
     } catch (e) {
       el.innerHTML = '<div class="card"><div class="empty">' + esc(e.message) + '</div></div>';
@@ -689,13 +695,36 @@
 
   function renderTokens() {
     var el = $('tab-tokens');
-    var html = '<div class="card"><h2>添加学校机房</h2>' +
-      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称</b>即可直接上报，首次上报时中心会自动登记该学校机房。也可以在这里提前添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
+    var schoolOptions = state.schools.map(function (sc) {
+      return '<option value="' + esc(sc.name) + '"' + (sc.name === state.roomSchool ? ' selected' : '') + '>' + esc(sc.name) + '</option>';
+    }).join('');
+
+    var html = '<div class="card"><h2>添加学校</h2>' +
+      '<div class="hint" style="margin-bottom:12px">先添加学校，再在该学校下添加机房。教师机首次登录会从数据中心拉取学校与机房列表，用于选择本机学校和机房。</div>' +
       '<div class="form-row">' +
-      '<div class="field"><label>学校</label><input type="text" id="tokSchool" placeholder="如：台州市第一职业技术学校"></div>' +
-      '<div class="field"><label>机房</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
-      '<button class="btn" id="tokCreate">添加机房</button>' +
+      '<div class="field"><label>学校名称</label><input type="text" id="schoolName" placeholder="如：台州市第一职业技术学校"></div>' +
+      '<button class="btn" id="schoolCreate">添加学校</button>' +
       '</div></div>' +
+      '<div class="card"><h2>学校列表</h2>' +
+      (state.schools.length ? '<div class="table-wrap"><table><thead><tr>' +
+        '<th>学校</th><th>机房数</th><th class="nowrap">创建时间</th><th>操作</th>' +
+        '</tr></thead><tbody>' +
+        state.schools.map(function (sc) {
+          return '<tr><td><b>' + esc(sc.name) + '</b></td><td>' + (sc.room_count || 0) + '</td>' +
+            '<td class="nowrap">' + esc(fmtTime(sc.created_at)) + '</td>' +
+            '<td><button class="btn secondary small" data-school-edit="' + esc(sc.name) + '">编辑</button> ' +
+            '<button class="btn danger small" data-school-del="' + esc(sc.name) + '">删除</button></td></tr>';
+        }).join('') +
+        '</tbody></table></div>' : '<div class="empty">尚未添加学校，请先在上方添加学校</div>') +
+      '</div>' +
+      '<div class="card"><h2>添加机房</h2>' +
+      '<div class="hint" style="margin-bottom:12px">选择所属学校后添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
+      (state.schools.length ? '<div class="form-row">' +
+        '<div class="field"><label>所属学校</label><select id="tokSchoolSel">' + schoolOptions + '</select></div>' +
+        '<div class="field"><label>机房名称</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
+        '<button class="btn" id="tokCreate">添加机房</button>' +
+        '</div>' : '<div class="empty">请先添加学校，再在学校下添加机房</div>') +
+      '</div>' +
       '<div class="card"><h2>学校机房列表</h2>' +
       (state.tokens.length ? '<div class="table-wrap"><table><thead><tr>' +
         '<th>学校</th><th>机房</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
@@ -709,24 +738,51 @@
             '<td><button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
             '<button class="btn danger small" data-del="' + t.id + '">删除</button></td></tr>';
         }).join('') +
-        '</tbody></table></div>' : '<div class="empty">尚未添加学校机房</div>') +
+        '</tbody></table></div>' : '<div class="empty">尚未添加机房</div>') +
       '</div>';
     el.innerHTML = html;
 
-    $('tokCreate').addEventListener('click', async function () {
-      var school = $('tokSchool').value.trim();
-      var roomName = $('tokRoomName').value.trim();
-      if (!school) { toast('请填写学校名称', true); return; }
-      if (!roomName) { toast('请填写机房名称', true); return; }
+    $('schoolCreate').addEventListener('click', async function () {
+      var name = $('schoolName').value.trim();
+      if (!name) { toast('请填写学校名称', true); return; }
       try {
-        var t = await api('POST', '/api/admin/tokens', {
-          school: school,
-          room_name: roomName
-        });
-        toast('已添加机房');
+        await api('POST', '/api/admin/schools', { name: name });
+        toast('已添加学校');
         loadTokens();
       } catch (e) { toast(e.message, true); }
     });
+    el.querySelectorAll('button[data-school-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () { openSchoolEdit(btn.dataset.schoolEdit); });
+    });
+    el.querySelectorAll('button[data-school-del]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var name = btn.dataset.schoolDel;
+        if (!confirm('确定删除学校「' + name + '」吗？该校下还有机房或上报数据时无法删除。')) return;
+        try {
+          await api('DELETE', '/api/admin/schools/' + encodeURIComponent(name));
+          toast('已删除学校');
+          loadTokens();
+        } catch (e) { toast(e.message, true); }
+      });
+    });
+    var schoolSel = $('tokSchoolSel');
+    if (schoolSel) {
+      schoolSel.addEventListener('change', function () { state.roomSchool = schoolSel.value; });
+    }
+    var tokCreateBtn = $('tokCreate');
+    if (tokCreateBtn) {
+      tokCreateBtn.addEventListener('click', async function () {
+        var school = $('tokSchoolSel').value;
+        var roomName = $('tokRoomName').value.trim();
+        if (!school) { toast('请先选择学校', true); return; }
+        if (!roomName) { toast('请填写机房名称', true); return; }
+        try {
+          await api('POST', '/api/admin/tokens', { school: school, room_name: roomName });
+          toast('已添加机房');
+          loadTokens();
+        } catch (e) { toast(e.message, true); }
+      });
+    }
     el.querySelectorAll('button[data-edit]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         openTokenEdit(Number(btn.dataset.edit), btn.dataset.school, btn.dataset.room);
@@ -744,25 +800,46 @@
     });
   }
 
+  function openSchoolEdit(name) {
+    $('modalRoot').innerHTML = '<div class="modal-mask" id="editSchoolMask"><div class="modal" style="max-width:520px">' +
+      '<div class="modal-head"><h2>编辑学校</h2><button class="btn secondary small" id="closeEditSchool">关闭</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="field" style="margin-bottom:12px"><label>学校名称</label><input type="text" class="w-full" id="editSchoolName" value="' + esc(name) + '"></div>' +
+      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该校机房及历史上报数据中的学校名称。</div>' +
+      '<button class="btn" id="saveSchoolEdit">保存</button>' +
+      '</div></div></div>';
+    var mask = $('editSchoolMask');
+    $('closeEditSchool').addEventListener('click', closeModal);
+    mask.addEventListener('click', function (ev) { if (ev.target === mask) closeModal(); });
+    $('saveSchoolEdit').addEventListener('click', async function () {
+      var newName = $('editSchoolName').value.trim();
+      if (!newName) { toast('请填写学校名称', true); return; }
+      try {
+        await api('PUT', '/api/admin/schools/' + encodeURIComponent(name), { name: newName });
+        closeModal();
+        toast('已保存');
+        loadTokens();
+      } catch (e) { toast(e.message, true); }
+    });
+  }
+
   function openTokenEdit(id, school, room) {
     $('modalRoot').innerHTML = '<div class="modal-mask" id="editMask"><div class="modal" style="max-width:520px">' +
-      '<div class="modal-head"><h2>编辑学校机房</h2><button class="btn secondary small" id="closeEdit">关闭</button></div>' +
+      '<div class="modal-head"><h2>编辑机房</h2><button class="btn secondary small" id="closeEdit">关闭</button></div>' +
       '<div class="modal-body">' +
-      '<div class="field" style="margin-bottom:12px"><label>学校</label><input type="text" class="w-full" id="editSchool" value="' + esc(school) + '"></div>' +
-      '<div class="field" style="margin-bottom:16px"><label>机房</label><input type="text" class="w-full" id="editRoom" value="' + esc(room) + '"></div>' +
-      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该机房历史上报数据的学校和机房名称。</div>' +
+      '<div class="field" style="margin-bottom:12px"><label>所属学校</label><input type="text" class="w-full" value="' + esc(school) + '" disabled></div>' +
+      '<div class="field" style="margin-bottom:16px"><label>机房名称</label><input type="text" class="w-full" id="editRoom" value="' + esc(room) + '"></div>' +
+      '<div class="hint" style="margin-bottom:12px">修改后会同步更新该机房历史上报数据的机房名称。</div>' +
       '<button class="btn" id="saveEdit">保存</button>' +
       '</div></div></div>';
     var mask = $('editMask');
     $('closeEdit').addEventListener('click', closeModal);
     mask.addEventListener('click', function (ev) { if (ev.target === mask) closeModal(); });
     $('saveEdit').addEventListener('click', async function () {
-      var s = $('editSchool').value.trim();
       var r = $('editRoom').value.trim();
-      if (!s) { toast('请填写学校名称', true); return; }
       if (!r) { toast('请填写机房名称', true); return; }
       try {
-        await api('PUT', '/api/admin/tokens/' + id, { school: s, room_name: r });
+        await api('PUT', '/api/admin/tokens/' + id, { school: school, room_name: r });
         closeModal();
         toast('已保存');
         loadTokens();
@@ -1053,7 +1130,7 @@
       try {
         var r = await api('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' });
         closeModal();
-        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、机房 ' + r.tokens + ' 个、试卷 ' + (r.papers || 0) + ' 份、名单 ' + (r.rosters || 0) + ' 份）');
+        toast('已删除全部数据（成绩 ' + r.submissions + ' 条、批次 ' + r.batches + ' 条、学校 ' + (r.schools || 0) + ' 所、机房 ' + r.tokens + ' 个、试卷 ' + (r.papers || 0) + ' 份、名单 ' + (r.rosters || 0) + ' 份）');
       } catch (e) {
         btn.disabled = false;
         btn.textContent = '确认删除所有数据';

@@ -83,7 +83,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 1. 在教师机管理台「AI 与上报 → 上报配置」中填写：
    - 上报地址：`http://中心服务器IP:9000/api/report`
    - 学校名称、机房名称：自动从本机学校/本机房设置带出，可按需修改
-   - 无需机房上报码；首次上报时中心会自动在「学校与机房」页面登记该学校机房，也可由管理员提前手动添加
+   - 无需机房上报码；首次上报时中心会自动在「学校与机房」页面登记该学校及机房，也可由管理员提前先添加学校、再在学校下添加机房
    - 上报时机：`after_grading`（阅卷完成后上报，默认）或 `on_submit`（提交即上报）
 2. 教师机每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。
 3. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）。
@@ -175,7 +175,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 
 ### 公开目录接口
 
-`GET /api/directory` 无需鉴权，返回数据中心已登记（启用）及历史上报中出现的学校机房，供教师机首次登录时拉取，用于选择本机学校和机房：
+`GET /api/directory` 无需鉴权，返回数据中心已登记的学校（即使该校尚未添加机房）、已启用机房及历史上报中出现的学校机房，供教师机首次登录时拉取，用于选择本机学校和机房：
 
 ```json
 {"code":0,"message":"ok","data":{"schools":["台州市第一职业技术学校"],"rooms":[{"school":"台州市第一职业技术学校","room_name":"1号机房"}]}}
@@ -220,12 +220,12 @@ GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
-- **学校与机房**：查看由免码上报自动登记的学校机房，可手动添加/编辑/删除
+- **学校与机房**：先添加学校，再选择学校添加机房（免码上报也会自动登记学校与机房）；学校可编辑/删除（下有机房或已有上报数据时不能删除），机房可编辑/删除
 - **试卷库**：上传/下载/删除共享试卷（`.json` / `.zip`，含图片），供教师机拉取导入
 - **学生名单库 / 教师名单库**：上传/下载/删除共享学生名单与教师名单（`.csv` / `.json`），供教师机拉取导入
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
-管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。
+管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在）。
 
 ## 数据目录
 
@@ -238,7 +238,8 @@ GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json
 
 - `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
 - `report_batches`：上报批次日志（成功/拒绝）
-- `report_tokens`：上报令牌
+- `schools`：学校列表（先添加学校，再在学校下添加机房）
+- `report_tokens`：上报令牌 / 机房
 - `papers`：试卷库（试卷原始文件内容存于 `content` BLOB）
 - `rosters`：名单库（`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB）
 - `admins` / `sessions`：管理员与会话

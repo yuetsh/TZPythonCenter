@@ -3,6 +3,7 @@ package store
 import (
 	"io/fs"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -55,5 +56,72 @@ func TestMigrateSessionFieldsFromLegacy(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO submissions(room_id, exam_id, session_id, exam_no, first_received_at, last_received_at)
 		VALUES('room-1','e_old','s_new','S001','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatalf("insert new session row: %v", err)
+	}
+}
+
+func TestMigrateSchoolsFromExistingData(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "legacy-schools.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := fs.ReadDir(tzpythoncenter.MigrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "0008" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		raw, err := fs.ReadFile(tzpythoncenter.MigrationsFS, "migrations/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range strings.Split(string(raw), ";") {
+			stmt = strings.TrimSpace(stmt)
+			if stmt == "" {
+				continue
+			}
+			if _, err := db.Exec(stmt); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if _, err := db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, datetime('now'))`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, enabled, created_at)
+		VALUES('A 1号机房', 'tok-a', 'room-a', '学校A', '1号机房', 1, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO submissions(room_id, school, room_name, exam_id, session_id, exam_no, first_received_at, last_received_at)
+		VALUES('room-b', '学校B', '1号机房', 'e1', 'e1', 'S001', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db, tzpythoncenter.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT name FROM schools ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, name)
+	}
+	if len(got) != 2 || got[0] != "学校A" || got[1] != "学校B" {
+		t.Fatalf("schools backfill = %v", got)
 	}
 }

@@ -157,6 +157,9 @@ func (e *testEnv) adminJSON(method, path string, payload any) (int, map[string]a
 
 func TestReportIngestAuthAndUpsert(t *testing.T) {
 	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
 	tok, err := env.svc.CreateToken("测试学校", "1号机房", "1号机房", "room-1")
 	if err != nil {
 		t.Fatal(err)
@@ -318,8 +321,24 @@ func TestAdminAuthAndTokens(t *testing.T) {
 	}
 
 	env.login()
-	// 创建令牌需要 CSRF
+	// 先添加学校，才能在学校下添加机房
 	st, out := env.adminJSON("POST", "/api/admin/tokens", map[string]string{"school": "测试学校", "room_name": "1号机房"})
+	if st != http.StatusBadRequest {
+		t.Fatalf("create token without school should fail: %d %v", st, out)
+	}
+	st, out = env.adminJSON("POST", "/api/admin/schools", map[string]string{"name": "测试学校"})
+	if st != 200 || out["data"].(map[string]any)["name"] != "测试学校" {
+		t.Fatalf("create school status = %d %v", st, out)
+	}
+	if st, _ = env.adminJSON("POST", "/api/admin/schools", map[string]string{"name": "测试学校"}); st != http.StatusBadRequest {
+		t.Fatalf("duplicate school status = %d, want 400", st)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/schools", nil)
+	if schools := out["data"].([]any); len(schools) != 1 || schools[0].(map[string]any)["name"] != "测试学校" {
+		t.Fatalf("schools list unexpected: %v", out["data"])
+	}
+	// 创建令牌需要 CSRF
+	st, out = env.adminJSON("POST", "/api/admin/tokens", map[string]string{"school": "测试学校", "room_name": "1号机房"})
 	if st != 200 {
 		t.Fatalf("create token status = %d %v", st, out)
 	}
@@ -331,14 +350,23 @@ func TestAdminAuthAndTokens(t *testing.T) {
 		t.Fatalf("token school/room unexpected: %v", tokData)
 	}
 	putID := itoa(int(tokData["id"].(float64)))
-	st, out = env.adminJSON("PUT", "/api/admin/tokens/"+putID, map[string]string{"school": "新学校", "room_name": "2号机房"})
-	if st != 200 || out["data"].(map[string]any)["school"] != "新学校" {
+	st, out = env.adminJSON("PUT", "/api/admin/tokens/"+putID, map[string]string{"school": "测试学校", "room_name": "2号机房"})
+	if st != 200 || out["data"].(map[string]any)["room_name"] != "2号机房" {
 		t.Fatalf("update token unexpected: %d %v", st, out)
+	}
+	// 学校下有机房时不能删除学校
+	if st, _ = env.adminJSON("DELETE", "/api/admin/schools/"+urlQueryEscape("测试学校"), nil); st != http.StatusBadRequest {
+		t.Fatalf("delete school with room status = %d, want 400", st)
+	}
+	// 学校改名同步到机房
+	st, out = env.adminJSON("PUT", "/api/admin/schools/"+urlQueryEscape("测试学校"), map[string]string{"name": "新学校"})
+	if st != 200 || out["data"].(map[string]any)["name"] != "新学校" {
+		t.Fatalf("rename school unexpected: %d %v", st, out)
 	}
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
 	list := out["data"].([]any)
-	if len(list) != 1 {
-		t.Fatalf("tokens len = %d", len(list))
+	if len(list) != 1 || list[0].(map[string]any)["school"] != "新学校" {
+		t.Fatalf("tokens after rename len = %d data=%v", len(list), list)
 	}
 	id := int(tokData["id"].(float64))
 	st, out = env.adminJSON("DELETE", "/api/admin/tokens/"+itoa(id), nil)
@@ -348,6 +376,9 @@ func TestAdminAuthAndTokens(t *testing.T) {
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
 	if len(out["data"].([]any)) != 0 {
 		t.Fatalf("token not deleted")
+	}
+	if st, out = env.adminJSON("DELETE", "/api/admin/schools/"+urlQueryEscape("新学校"), nil); st != 200 {
+		t.Fatalf("delete empty school status = %d %v", st, out)
 	}
 
 	// 改密
@@ -377,6 +408,9 @@ func itoa(n int) string {
 
 func TestClearAllData(t *testing.T) {
 	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
 	tok, err := env.svc.CreateToken("测试学校", "1号机房", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -394,8 +428,11 @@ func TestClearAllData(t *testing.T) {
 		t.Fatalf("clear status = %d %v", st, out)
 	}
 	data := out["data"].(map[string]any)
-	if int(data["submissions"].(float64)) != 1 || int(data["batches"].(float64)) != 1 || int(data["tokens"].(float64)) != 1 {
+	if int(data["submissions"].(float64)) != 1 || int(data["batches"].(float64)) != 1 || int(data["tokens"].(float64)) != 1 || int(data["schools"].(float64)) != 1 {
 		t.Fatalf("clear result unexpected: %v", data)
+	}
+	if schools, _ := env.svc.ListSchools(); len(schools) != 0 {
+		t.Fatalf("schools not cleared")
 	}
 	if n, _ := env.svc.ListTokens(); len(n) != 0 {
 		t.Fatalf("tokens not cleared")
@@ -505,6 +542,9 @@ func TestPublicDirectory(t *testing.T) {
 	if st, respOut := env.postReport(body, "", "", "room-1"); st != http.StatusOK {
 		t.Fatalf("no-token ingest status=%d out=%v", st, respOut)
 	}
+	if _, err := env.svc.CreateSchool("台州市第二职业技术学校"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := env.svc.CreateToken("台州市第二职业技术学校", "2号机房", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -527,8 +567,50 @@ func TestPublicDirectory(t *testing.T) {
 	}
 }
 
+func TestDirectoryIncludesSchoolWithoutRooms(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("尚无机房的学校"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(env.srv.URL + "/api/directory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code int `json:"code"`
+		Data struct {
+			Schools []string                `json:"schools"`
+			Rooms   []service.DirectoryRoom `json:"rooms"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data.Schools) != 1 || out.Data.Schools[0] != "尚无机房的学校" || len(out.Data.Rooms) != 0 {
+		t.Fatalf("directory unexpected: %+v", out.Data)
+	}
+	// 删除空学校后目录中不再出现
+	if err := env.svc.DeleteSchool("尚无机房的学校"); err != nil {
+		t.Fatal(err)
+	}
+	resp2, err := http.Get(env.srv.URL + "/api/directory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	out.Data.Schools, out.Data.Rooms = nil, nil
+	_ = json.NewDecoder(resp2.Body).Decode(&out)
+	if len(out.Data.Schools) != 0 || len(out.Data.Rooms) != 0 {
+		t.Fatalf("directory after delete unexpected: %+v", out.Data)
+	}
+}
+
 func TestReportSessionDistinctAndFilter(t *testing.T) {
 	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
 	tok, err := env.svc.CreateToken("测试学校", "1号机房", "1号机房", "room-1")
 	if err != nil {
 		t.Fatal(err)

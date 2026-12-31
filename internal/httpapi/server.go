@@ -83,6 +83,10 @@ func (s *Server) routes() {
 			r.Post("/password", s.adminChangePassword)
 			r.Get("/info", s.adminInfo)
 			r.Get("/rooms", s.adminRooms)
+			r.Get("/schools", s.adminListSchools)
+			r.Post("/schools", s.adminCreateSchool)
+			r.Put("/schools/{name}", s.adminRenameSchool)
+			r.Delete("/schools/{name}", s.adminDeleteSchool)
 			r.Get("/exams", s.adminExams)
 			r.Get("/submissions", s.adminListSubmissions)
 			r.Get("/submissions/{id}", s.adminGetSubmission)
@@ -410,6 +414,57 @@ func (s *Server) adminRooms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, rooms)
+}
+
+func (s *Server) adminListSchools(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListSchools()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) adminCreateSchool(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, 1<<20, &req); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	sc, err := s.svc.CreateSchool(req.Name)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, sc)
+}
+
+func (s *Server) adminRenameSchool(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, 1<<20, &req); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	sc, err := s.svc.RenameSchool(name, req.Name)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, sc)
+}
+
+func (s *Server) adminDeleteSchool(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	if err := s.svc.DeleteSchool(name); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, nil)
 }
 
 func (s *Server) adminExams(w http.ResponseWriter, r *http.Request) {

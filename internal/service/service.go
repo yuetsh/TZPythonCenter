@@ -96,6 +96,7 @@ type ClearResult struct {
 	Submissions int64 `json:"submissions"`
 	Batches     int64 `json:"batches"`
 	Tokens      int64 `json:"tokens"`
+	Schools     int64 `json:"schools"`
 	Papers      int64 `json:"papers"`
 	Rosters     int64 `json:"rosters"`
 }
@@ -115,6 +116,9 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 		return ClearResult{}, err
 	}
 	if res.Tokens, err = deleteCount(tx, `DELETE FROM report_tokens`); err != nil {
+		return ClearResult{}, err
+	}
+	if res.Schools, err = deleteCount(tx, `DELETE FROM schools`); err != nil {
 		return ClearResult{}, err
 	}
 	if res.Papers, err = deleteCount(tx, `DELETE FROM papers`); err != nil {

@@ -134,8 +134,38 @@ type Directory struct {
 	Rooms   []DirectoryRoom `json:"rooms"`
 }
 
-// Directory 汇总数据中心已登记（启用中）的学校与机房，以及历史上报数据中出现的学校机房。
+// Directory 汇总数据中心已登记的学校（含尚未添加机房的学校）与机房，
+// 以及历史上报数据中出现的学校机房，供教师机拉取用于填写上报配置。
 func (s *Service) Directory() (Directory, error) {
+	out := Directory{Schools: []string{}, Rooms: []DirectoryRoom{}}
+	seenSchool := map[string]bool{}
+	addSchool := func(school string) {
+		school = strings.TrimSpace(school)
+		if school == "" || seenSchool[school] {
+			return
+		}
+		seenSchool[school] = true
+		out.Schools = append(out.Schools, school)
+	}
+
+	srows, err := s.db.Query(`SELECT name FROM schools ORDER BY name`)
+	if err != nil {
+		return Directory{}, err
+	}
+	for srows.Next() {
+		var name string
+		if err := srows.Scan(&name); err != nil {
+			srows.Close()
+			return Directory{}, err
+		}
+		addSchool(name)
+	}
+	if err := srows.Err(); err != nil {
+		srows.Close()
+		return Directory{}, err
+	}
+	srows.Close()
+
 	rows, err := s.db.Query(`SELECT DISTINCT school, room_name FROM (
 		SELECT school, room_name FROM report_tokens WHERE enabled=1 AND school<>'' AND room_name<>''
 		UNION
@@ -145,8 +175,6 @@ func (s *Service) Directory() (Directory, error) {
 		return Directory{}, err
 	}
 	defer rows.Close()
-	out := Directory{Schools: []string{}, Rooms: []DirectoryRoom{}}
-	seenSchool := map[string]bool{}
 	for rows.Next() {
 		var school, roomName string
 		if err := rows.Scan(&school, &roomName); err != nil {
@@ -158,10 +186,7 @@ func (s *Service) Directory() (Directory, error) {
 			continue
 		}
 		out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: roomName})
-		if !seenSchool[school] {
-			seenSchool[school] = true
-			out.Schools = append(out.Schools, school)
-		}
+		addSchool(school)
 	}
 	if err := rows.Err(); err != nil {
 		return Directory{}, err
