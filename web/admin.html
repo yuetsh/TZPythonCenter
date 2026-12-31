@@ -85,6 +85,13 @@
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
   .tag.ok { background: #dcfce7; color: #166534; }
   .tag.rejected { background: #fee2e2; color: #991b1b; }
+  .room-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .room-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px;
+    background: #f8fafc; border: 1px solid var(--line); border-radius: 7px; }
+  .room-item .room-name { font-weight: 600; min-width: 56px; }
+  .room-item .room-meta { color: var(--muted); font-size: 12px; margin-right: auto; }
+  .room-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .room-add input { min-width: 160px; padding: 6px 9px; }
 
   .pagination { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; }
@@ -695,50 +702,52 @@
 
   function renderTokens() {
     var el = $('tab-tokens');
-    var schoolOptions = state.schools.map(function (sc) {
-      return '<option value="' + esc(sc.name) + '"' + (sc.name === state.roomSchool ? ' selected' : '') + '>' + esc(sc.name) + '</option>';
+    var bySchool = {};
+    state.tokens.forEach(function (t) {
+      var sch = t.school || '';
+      if (!bySchool[sch]) bySchool[sch] = [];
+      bySchool[sch].push(t);
+    });
+    function roomItemHtml(t) {
+      var name = t.room_name || t.room_id || t.name || '—';
+      return '<div class="room-item"><span class="room-name">' + esc(name) + '</span>' +
+        '<span class="room-meta">最近使用：' + esc(fmtTime(t.last_used_at)) + ' · 创建：' + esc(fmtTime(t.created_at)) + '</span>' +
+        '<button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
+        '<button class="btn danger small" data-del="' + t.id + '">删除</button></div>';
+    }
+    var known = {};
+    var rows = state.schools.map(function (sc) {
+      known[sc.name] = true;
+      var rooms = bySchool[sc.name] || [];
+      return '<tr><td><b>' + esc(sc.name) + '</b></td>' +
+        '<td><div class="room-list">' +
+        (rooms.length ? rooms.map(roomItemHtml).join('') : '<div class="muted">暂无机房</div>') +
+        '</div>' +
+        '<div class="room-add"><input type="text" placeholder="机房名称，如 301">' +
+        '<button class="btn small" data-room-add="' + esc(sc.name) + '">添加机房</button></div></td>' +
+        '<td class="nowrap">' + esc(fmtTime(sc.created_at)) + '</td>' +
+        '<td class="nowrap"><button class="btn secondary small" data-school-edit="' + esc(sc.name) + '">编辑</button> ' +
+        '<button class="btn danger small" data-school-del="' + esc(sc.name) + '">删除</button></td></tr>';
     }).join('');
+    var orphans = Object.keys(bySchool).filter(function (sch) { return !known[sch]; });
+    orphans.forEach(function (sch) {
+      var rooms = bySchool[sch];
+      rows += '<tr><td><b>' + esc(sch || '未归属学校') + '</b></td>' +
+        '<td><div class="room-list">' + rooms.map(roomItemHtml).join('') + '</div></td>' +
+        '<td class="nowrap">—</td><td class="nowrap">—</td></tr>';
+    });
 
     var html = '<div class="card"><h2>添加学校</h2>' +
-      '<div class="hint" style="margin-bottom:12px">先添加学校，再在该学校下添加机房。教师机首次登录会从数据中心拉取学校与机房列表，用于选择本机学校和机房。</div>' +
+      '<div class="hint" style="margin-bottom:12px">先添加学校，再在学校列表的对应学校下直接添加机房。教师机首次登录会从数据中心拉取学校与机房列表，用于选择本机学校和机房。</div>' +
       '<div class="form-row">' +
       '<div class="field"><label>学校名称</label><input type="text" id="schoolName" placeholder="如：台州市第一职业技术学校"></div>' +
       '<button class="btn" id="schoolCreate">添加学校</button>' +
       '</div></div>' +
       '<div class="card"><h2>学校列表</h2>' +
+      '<div class="hint" style="margin-bottom:12px">每个学校下直接维护机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
       (state.schools.length ? '<div class="table-wrap"><table><thead><tr>' +
-        '<th>学校</th><th>机房数</th><th class="nowrap">创建时间</th><th>操作</th>' +
-        '</tr></thead><tbody>' +
-        state.schools.map(function (sc) {
-          return '<tr><td><b>' + esc(sc.name) + '</b></td><td>' + (sc.room_count || 0) + '</td>' +
-            '<td class="nowrap">' + esc(fmtTime(sc.created_at)) + '</td>' +
-            '<td><button class="btn secondary small" data-school-edit="' + esc(sc.name) + '">编辑</button> ' +
-            '<button class="btn danger small" data-school-del="' + esc(sc.name) + '">删除</button></td></tr>';
-        }).join('') +
-        '</tbody></table></div>' : '<div class="empty">尚未添加学校，请先在上方添加学校</div>') +
-      '</div>' +
-      '<div class="card"><h2>添加机房</h2>' +
-      '<div class="hint" style="margin-bottom:12px">选择所属学校后添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
-      (state.schools.length ? '<div class="form-row">' +
-        '<div class="field"><label>所属学校</label><select id="tokSchoolSel">' + schoolOptions + '</select></div>' +
-        '<div class="field"><label>机房名称</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
-        '<button class="btn" id="tokCreate">添加机房</button>' +
-        '</div>' : '<div class="empty">请先添加学校，再在学校下添加机房</div>') +
-      '</div>' +
-      '<div class="card"><h2>学校机房列表</h2>' +
-      (state.tokens.length ? '<div class="table-wrap"><table><thead><tr>' +
-        '<th>学校</th><th>机房</th><th class="nowrap">最近使用</th><th class="nowrap">创建时间</th><th>操作</th>' +
-        '</tr></thead><tbody>' +
-        state.tokens.map(function (t) {
-          var school = t.school || '—';
-          var name = t.room_name || t.room_id || t.name || '—';
-          return '<tr><td>' + esc(school) + '</td><td>' + esc(name) + '</td>' +
-            '<td class="nowrap">' + esc(fmtTime(t.last_used_at)) + '</td>' +
-            '<td class="nowrap">' + esc(fmtTime(t.created_at)) + '</td>' +
-            '<td><button class="btn secondary small" data-edit="' + t.id + '" data-school="' + esc(t.school || '') + '" data-room="' + esc(t.room_name || t.name || '') + '">编辑</button> ' +
-            '<button class="btn danger small" data-del="' + t.id + '">删除</button></td></tr>';
-        }).join('') +
-        '</tbody></table></div>' : '<div class="empty">尚未添加机房</div>') +
+        '<th>学校</th><th>机房（添加 / 列表）</th><th class="nowrap">创建时间</th><th>操作</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="empty">尚未添加学校，请先在上方添加学校</div>') +
       '</div>';
     el.innerHTML = html;
 
@@ -765,24 +774,22 @@
         } catch (e) { toast(e.message, true); }
       });
     });
-    var schoolSel = $('tokSchoolSel');
-    if (schoolSel) {
-      schoolSel.addEventListener('change', function () { state.roomSchool = schoolSel.value; });
-    }
-    var tokCreateBtn = $('tokCreate');
-    if (tokCreateBtn) {
-      tokCreateBtn.addEventListener('click', async function () {
-        var school = $('tokSchoolSel').value;
-        var roomName = $('tokRoomName').value.trim();
-        if (!school) { toast('请先选择学校', true); return; }
-        if (!roomName) { toast('请填写机房名称', true); return; }
+    el.querySelectorAll('button[data-room-add]').forEach(function (btn) {
+      var addRoom = async function () {
+        var box = btn.closest('.room-add');
+        var input = box.querySelector('input');
+        var room = input.value.trim();
+        if (!room) { toast('请填写机房名称', true); input.focus(); return; }
         try {
-          await api('POST', '/api/admin/tokens', { school: school, room_name: roomName });
+          await api('POST', '/api/admin/tokens', { school: btn.dataset.roomAdd, room_name: room });
           toast('已添加机房');
           loadTokens();
         } catch (e) { toast(e.message, true); }
-      });
-    }
+      };
+      btn.addEventListener('click', addRoom);
+      var inp = btn.closest('.room-add').querySelector('input');
+      inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addRoom(); });
+    });
     el.querySelectorAll('button[data-edit]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         openTokenEdit(Number(btn.dataset.edit), btn.dataset.school, btn.dataset.room);
