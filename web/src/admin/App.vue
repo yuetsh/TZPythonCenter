@@ -39,7 +39,7 @@
           </button>
         </nav>
         <div class="a-side-foot">
-          <span class="small-text muted">v{{ me.version || '0.1.0' }}</span>
+          <span class="small-text muted">v{{ me.version || '0.2.1' }}</span>
           <n-button size="small" quaternary style="color: #cbd5e1" @click="doLogout">退出登录</n-button>
         </div>
       </aside>
