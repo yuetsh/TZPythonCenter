@@ -127,7 +127,7 @@
         <div class="ctl"><n-input v-model:value="entryForm.room_id" :maxlength="60" placeholder="选填" /></div>
       </div>
       <template #footer>
-        <div class="modal-foot">
+        <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="entrySaving" @click="showEntry = false">取消</n-button>
           <n-button type="primary" :loading="entrySaving" :disabled="entrySaving" @click="saveEntry">{{ entrySaving ? '保存中…' : '保存' }}</n-button>
         </div>
