@@ -415,3 +415,148 @@ func buildTestXLSXNumbers(t *testing.T) []byte {
 	}
 	return buf.Bytes()
 }
+
+func TestRosterEntryCRUD(t *testing.T) {
+	env := setup(t)
+	env.login()
+	env.createSchool("椒江二职")
+
+	csvData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机2班\n")
+	st, out := env.uploadRoster("椒江二职", "", "全校学生名单.csv", csvData)
+	if st != http.StatusOK {
+		t.Fatalf("upload roster status=%d out=%v", st, out)
+	}
+	rosterID := out["data"].(map[string]any)["id"].(string)
+
+	// 列表查询
+	st, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=student", nil)
+	if st != http.StatusOK {
+		t.Fatalf("list entries status=%d out=%v", st, out)
+	}
+	entries := out["data"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("entries len=%d, want 2: %v", len(entries), entries)
+	}
+	first := entries[0].(map[string]any)
+	firstID := int64(first["id"].(float64))
+
+	// 查询过滤
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=student&q="+url.QueryEscape("S002"), nil)
+	if filtered := out["data"].([]any); len(filtered) != 1 || filtered[0].(map[string]any)["name"] != "李四" {
+		t.Fatalf("filtered entries unexpected: %v", out["data"])
+	}
+
+	// 新增学生
+	st, out = env.adminJSON("POST", "/api/admin/roster-entries", map[string]string{
+		"kind": "student", "school": "椒江二职", "class_name": "计算机3班", "name": "王五", "exam_no": "S003", "room_id": "1号机房",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("create entry status=%d out=%v", st, out)
+	}
+	created := out["data"].(map[string]any)
+	createdID := int64(created["id"].(float64))
+	if created["exam_no"] != "S003" || created["roster_id"] != rosterID {
+		t.Fatalf("created entry unexpected: %v", created)
+	}
+	// 重复准考证号被拒绝
+	if st, _ := env.adminJSON("POST", "/api/admin/roster-entries", map[string]string{
+		"kind": "student", "school": "椒江二职", "name": "重复", "exam_no": "S003",
+	}); st != http.StatusBadRequest {
+		t.Fatalf("duplicate exam_no status=%d, want 400", st)
+	}
+
+	// 修改学生
+	st, out = env.adminJSON("PUT", "/api/admin/roster-entries/"+strconv.FormatInt(firstID, 10), map[string]string{
+		"school": "椒江二职", "class_name": "计算机1班", "name": "张三丰", "exam_no": "S001", "room_id": "2号机房",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("update entry status=%d out=%v", st, out)
+	}
+	if updated := out["data"].(map[string]any); updated["name"] != "张三丰" || updated["room_id"] != "2号机房" {
+		t.Fatalf("updated entry unexpected: %v", updated)
+	}
+
+	// 名单文件内容已同步
+	resp, err := http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	text := string(body)
+	for _, want := range []string{"张三丰", "王五", "S003", "2号机房"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("roster file not synced, missing %q: %s", want, text)
+		}
+	}
+
+	// 删除学生
+	st, out = env.adminJSON("DELETE", "/api/admin/roster-entries/"+strconv.FormatInt(createdID, 10), nil)
+	if st != http.StatusOK {
+		t.Fatalf("delete entry status=%d out=%v", st, out)
+	}
+	resp, err = http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(body), "王五") {
+		t.Fatalf("deleted entry still in roster file: %s", body)
+	}
+	if st, _ := env.adminJSON("DELETE", "/api/admin/roster-entries/"+strconv.FormatInt(createdID, 10), nil); st != http.StatusNotFound {
+		t.Fatalf("delete missing entry status=%d, want 404", st)
+	}
+
+	// 教师名单：上传时无准考证号自动生成 TA+8 位数字
+	teacherData := []byte("学校,姓名\n椒江二职,钱老师\n")
+	st, out = env.uploadRoster("", "teacher", "任课教师名单.csv", teacherData)
+	if st != http.StatusOK {
+		t.Fatalf("upload teacher roster status=%d out=%v", st, out)
+	}
+	teacherRosterID := out["data"].(map[string]any)["id"].(string)
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher", nil)
+	teachers := out["data"].([]any)
+	if len(teachers) != 1 {
+		t.Fatalf("teacher entries len=%d, want 1: %v", len(teachers), teachers)
+	}
+	teacher := teachers[0].(map[string]any)
+	examNo, _ := teacher["exam_no"].(string)
+	if len(examNo) != 10 || !strings.HasPrefix(examNo, "TA") || strings.Trim(examNo[2:], "0123456789") != "" {
+		t.Fatalf("teacher auto exam_no = %q, want TA+8 digits", examNo)
+	}
+
+	// 新增教师（不填准考证号自动生成）
+	st, out = env.adminJSON("POST", "/api/admin/roster-entries", map[string]string{
+		"kind": "teacher", "school": "临海职校", "name": "孙老师",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("create teacher status=%d out=%v", st, out)
+	}
+	createdTeacher := out["data"].(map[string]any)
+	createdTeacherID := int64(createdTeacher["id"].(float64))
+	if en, _ := createdTeacher["exam_no"].(string); len(en) != 10 || !strings.HasPrefix(en, "TA") {
+		t.Fatalf("created teacher exam_no = %q, want TA+8 digits", en)
+	}
+	// 编辑教师：清空准考证号会按新学校+姓名重新生成
+	st, out = env.adminJSON("PUT", "/api/admin/roster-entries/"+strconv.FormatInt(createdTeacherID, 10), map[string]string{
+		"school": "临海职校", "name": "孙老师改", "exam_no": "",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("update teacher status=%d out=%v", st, out)
+	}
+	if en, _ := out["data"].(map[string]any)["exam_no"].(string); len(en) != 10 || !strings.HasPrefix(en, "TA") {
+		t.Fatalf("updated teacher exam_no = %q, want TA+8 digits", en)
+	}
+
+	// 教师名单文件同步更新
+	resp, err = http.Get(env.srv.URL + "/api/rosters/" + teacherRosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "孙老师改") || !strings.Contains(string(body), examNo) {
+		t.Fatalf("teacher roster file not synced: %s", body)
+	}
+}

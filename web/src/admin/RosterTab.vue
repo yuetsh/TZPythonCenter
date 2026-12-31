@@ -41,6 +41,7 @@
         </div>
         <div class="row" style="gap: 8px; align-items: center">
           <span class="badge info">{{ filteredEntries.length }} 人<template v-if="classCount > 0"> · {{ classCount }} 个班级</template></span>
+          <n-button size="small" type="primary" @click="openCreate">新增{{ entryLabel }}</n-button>
           <n-button size="small" @click="openFiles">名单文件（{{ list.length }}）</n-button>
         </div>
       </div>
@@ -65,15 +66,22 @@
               <th>姓名</th>
               <th v-if="showExamNo">准考证号</th>
               <th v-if="showRoom">机房</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(e, idx) in pagedEntries" :key="idx">
+            <tr v-for="(e, idx) in pagedEntries" :key="e.id || idx">
               <td><b>{{ schoolLabel(e.school) }}</b></td>
               <td v-if="showClass">{{ e.class_name || '—' }}</td>
               <td>{{ e.name || '—' }}</td>
               <td v-if="showExamNo" class="mono">{{ e.exam_no || '—' }}</td>
               <td v-if="showRoom">{{ e.room_id || '—' }}</td>
+              <td class="nowrap">
+                <div class="actions">
+                  <n-button size="small" @click="openEdit(e)">编辑</n-button>
+                  <n-button size="small" type="error" secondary @click="removeEntry(e)">删除</n-button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -85,6 +93,46 @@
         <n-button size="small" :disabled="page >= pages" @click="page++">下一页</n-button>
       </div>
     </div>
+
+    <n-modal v-model:show="showEntry" preset="card" :title="(editingId ? '编辑' : '新增') + entryLabel" style="max-width: 480px; width: calc(100% - 32px)">
+      <div class="form-row">
+        <label>学校</label>
+        <div class="ctl">
+          <n-select
+            v-model:value="entryForm.school"
+            :options="entrySchoolOptions"
+            :disabled="!isTeacher && !!editingId"
+            :tag="isTeacher"
+            filterable
+            placeholder="选择或输入学校名称"
+          />
+        </div>
+      </div>
+      <div class="form-row" v-if="!isTeacher">
+        <label>班级</label>
+        <div class="ctl"><n-input v-model:value="entryForm.class_name" :maxlength="60" placeholder="如：计算机1班" /></div>
+      </div>
+      <div class="form-row">
+        <label>姓名</label>
+        <div class="ctl"><n-input v-model:value="entryForm.name" :maxlength="60" placeholder="请输入姓名" /></div>
+      </div>
+      <div class="form-row">
+        <label>准考证号</label>
+        <div class="ctl">
+          <n-input v-model:value="entryForm.exam_no" :maxlength="40" :placeholder="isTeacher ? '留空按学校+姓名自动生成（TA+8 位数字）' : '请输入准考证号'" />
+        </div>
+      </div>
+      <div class="form-row" v-if="!isTeacher">
+        <label>机房</label>
+        <div class="ctl"><n-input v-model:value="entryForm.room_id" :maxlength="60" placeholder="选填" /></div>
+      </div>
+      <template #footer>
+        <div class="modal-foot">
+          <n-button :disabled="entrySaving" @click="showEntry = false">取消</n-button>
+          <n-button type="primary" :loading="entrySaving" :disabled="entrySaving" @click="saveEntry">{{ entrySaving ? '保存中…' : '保存' }}</n-button>
+        </div>
+      </template>
+    </n-modal>
 
     <n-modal v-model:show="showFiles" preset="card" :title="label + '文件'" style="max-width: 960px; width: calc(100% - 32px)">
       <div v-if="list.length === 0" class="empty">暂无{{ label }}文件</div>
@@ -115,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted } from 'vue'
 import { adminApi, fmtDateTime, fmtSize } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
@@ -138,6 +186,10 @@ const filterClass = ref<string>(ALL)
 const filterQuery = ref('')
 const page = ref(1)
 const showFiles = ref(false)
+const showEntry = ref(false)
+const entrySaving = ref(false)
+const editingId = ref<number | null>(null)
+const entryForm = reactive({ school: '', class_name: '', name: '', exam_no: '', room_id: '' })
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const isTeacher = computed(() => props.kind === 'teacher')
@@ -146,6 +198,15 @@ const pullPath = computed(() => (isTeacher.value ? '学生名单 → 拉取教�
 const note = computed(() => (isTeacher.value ? '教师任课老师也参加考试，导入后班级为「教师」' : '名单通常不含机房信息'))
 
 const uploadSchoolOptions = computed(() => schools.value.map((s) => ({ label: s.name, value: s.name })))
+
+const entryLabel = computed(() => (isTeacher.value ? '教师' : '学生'))
+const entrySchoolOptions = computed(() => {
+  const names = new Set<string>()
+  for (const s of schools.value) names.add(s.name)
+  for (const e of entries.value) if (e.school) names.add(e.school)
+  if (entryForm.school) names.add(entryForm.school)
+  return [...names].sort((a, b) => a.localeCompare(b, 'zh-CN')).map((name) => ({ label: name, value: name }))
+})
 
 const filterSchoolOptions = computed(() => {
   const names = new Set<string>()
@@ -221,6 +282,71 @@ function schoolLabel(school: string) {
 
 function openFiles() {
   showFiles.value = true
+}
+
+function openCreate() {
+  editingId.value = null
+  entryForm.school = !isTeacher.value ? (filterSchool.value !== ALL ? filterSchool.value : uploadSchool.value || '') : ''
+  entryForm.class_name = ''
+  entryForm.name = ''
+  entryForm.exam_no = ''
+  entryForm.room_id = ''
+  showEntry.value = true
+}
+
+function openEdit(e: any) {
+  editingId.value = e.id
+  entryForm.school = e.school || ''
+  entryForm.class_name = e.class_name || ''
+  entryForm.name = e.name || ''
+  entryForm.exam_no = e.exam_no || ''
+  entryForm.room_id = e.room_id || ''
+  showEntry.value = true
+}
+
+async function saveEntry() {
+  if (entrySaving.value) return
+  const school = (entryForm.school || '').trim()
+  const name = (entryForm.name || '').trim()
+  const examNo = (entryForm.exam_no || '').trim()
+  if (!school) return fb.error('请填写学校名称')
+  if (!name) return fb.error('请填写姓名')
+  if (!isTeacher.value && !examNo) return fb.error('请填写准考证号')
+  entrySaving.value = true
+  try {
+    const body = {
+      kind: props.kind,
+      school,
+      class_name: (entryForm.class_name || '').trim(),
+      name,
+      exam_no: examNo,
+      room_id: (entryForm.room_id || '').trim(),
+    }
+    if (editingId.value) {
+      await adminApi('PUT', '/api/admin/roster-entries/' + editingId.value, body)
+      fb.ok(`${entryLabel.value}已更新，名单文件已同步`)
+    } else {
+      await adminApi('POST', '/api/admin/roster-entries', body)
+      fb.ok(`${entryLabel.value}已新增，名单文件已同步`)
+    }
+    showEntry.value = false
+    await load()
+  } catch (e: any) {
+    fb.error(e.message || '保存失败')
+  } finally {
+    entrySaving.value = false
+  }
+}
+
+async function removeEntry(e: any) {
+  if (!(await fb.confirm(`确定删除${entryLabel.value}「${e.name || e.exam_no}」吗？删除后会同步更新名单文件。`))) return
+  try {
+    await adminApi('DELETE', '/api/admin/roster-entries/' + e.id)
+    fb.ok('已删除，名单文件已同步')
+    await load()
+  } catch (err: any) {
+    fb.error(err.message || '删除失败')
+  }
 }
 
 function triggerUpload() {

@@ -5,7 +5,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
+	"tzpythoncenter/internal/service"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -65,6 +67,59 @@ func (s *Server) adminListRosterEntries(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ok(w, list)
+}
+
+func (s *Server) adminCreateRosterEntry(w http.ResponseWriter, r *http.Request) {
+	var in service.RosterEntryInput
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	e, err := s.svc.CreateRosterEntry(in)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, e)
+}
+
+func rosterEntryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(chi.URLParam(r, "id")), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusBadRequest, 40001, "名单记录 ID 无效")
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *Server) adminUpdateRosterEntry(w http.ResponseWriter, r *http.Request) {
+	id, okID := rosterEntryID(w, r)
+	if !okID {
+		return
+	}
+	var in service.RosterEntryInput
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	e, err := s.svc.UpdateRosterEntry(id, in)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, e)
+}
+
+func (s *Server) adminDeleteRosterEntry(w http.ResponseWriter, r *http.Request) {
+	id, okID := rosterEntryID(w, r)
+	if !okID {
+		return
+	}
+	if err := s.svc.DeleteRosterEntry(id); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, nil)
 }
 
 func (s *Server) adminStudentReportStatus(w http.ResponseWriter, r *http.Request) {

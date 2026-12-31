@@ -30,9 +30,13 @@ type rosterStudent struct {
 	ExamNo    string
 }
 
-// loadRosterStudents 解析全部学生名单文件并返回结构化学生记录（学校缺失时用名单归属学校补齐）。
+// loadRosterStudents 返回名单库中的全部学生记录（学校缺失时用名单归属学校补齐）。
 func (s *Service) loadRosterStudents() ([]rosterStudent, error) {
-	rows, err := s.db.Query(`SELECT school, filename, content FROM rosters WHERE kind<>?`, RosterKindTeacher)
+	if err := s.ensureRosterEntries(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT e.school, e.class_name, e.name, e.exam_no, r.school
+		FROM roster_entries e JOIN rosters r ON r.id = e.roster_id WHERE r.kind<>?`, RosterKindTeacher)
 	if err != nil {
 		return nil, err
 	}
@@ -40,28 +44,20 @@ func (s *Service) loadRosterStudents() ([]rosterStudent, error) {
 
 	out := make([]rosterStudent, 0)
 	for rows.Next() {
-		var rosterSchool, filename string
-		var content []byte
-		if err := rows.Scan(&rosterSchool, &filename, &content); err != nil {
+		var sch, className, name, examNo, rosterSchool string
+		if err := rows.Scan(&sch, &className, &name, &examNo, &rosterSchool); err != nil {
 			return nil, err
 		}
-		entries, perr := parseRosterEntries(filename, content)
-		if perr != nil {
-			s.logf("名单解析失败，已跳过 [%s] %s: %v", rosterSchool, filename, perr)
-			continue
+		sch = strings.TrimSpace(sch)
+		if sch == "" {
+			sch = strings.TrimSpace(rosterSchool)
 		}
-		for _, e := range entries {
-			sch := strings.TrimSpace(e.School)
-			if sch == "" {
-				sch = strings.TrimSpace(rosterSchool)
-			}
-			out = append(out, rosterStudent{
-				School:    sch,
-				ClassName: strings.TrimSpace(e.ClassName),
-				Name:      strings.TrimSpace(e.Name),
-				ExamNo:    strings.TrimSpace(e.ExamNo),
-			})
-		}
+		out = append(out, rosterStudent{
+			School:    sch,
+			ClassName: strings.TrimSpace(className),
+			Name:      strings.TrimSpace(name),
+			ExamNo:    strings.TrimSpace(examNo),
+		})
 	}
 	return out, rows.Err()
 }

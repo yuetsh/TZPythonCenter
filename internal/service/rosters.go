@@ -153,8 +153,27 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 		return Roster{}, err
 	}
 	r := newRoster(school, kind, filename, data)
-	if _, err := s.db.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Roster{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at, entries_synced) VALUES(?,?,?,?,?,?,?,?,?,1)`,
 		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, data, r.CreatedAt, r.UpdatedAt); err != nil {
+		return Roster{}, err
+	}
+	entries, perr := parseRosterEntries(r.Filename, data)
+	if perr != nil {
+		s.logf("名单解析失败，已跳过 [%s] %s: %v", school, r.Filename, perr)
+	} else {
+		now := r.CreatedAt
+		for _, e := range entries {
+			if err := insertRosterEntryTx(tx, r.ID, r.Kind, r.School, e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID, now); err != nil {
+				return Roster{}, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return Roster{}, err
 	}
 	s.logf("%s已入库 %s: [%s] %s (%s, %d bytes)", label, r.ID, school, r.Title, r.Filename, r.Size)
@@ -227,15 +246,23 @@ func (s *Service) GetRoster(id string) (Roster, []byte, error) {
 	return r, data, nil
 }
 
-// DeleteRoster 从名单库删除一份名单。
+// DeleteRoster 从名单库删除一份名单及其条目。
 func (s *Service) DeleteRoster(id string) error {
 	id = strings.TrimSpace(id)
-	res, err := s.db.Exec(`DELETE FROM rosters WHERE id=?`, id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`DELETE FROM rosters WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return notFound("名单不存在或已被删除")
 	}
-	return nil
+	if _, err := tx.Exec(`DELETE FROM roster_entries WHERE roster_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
