@@ -2,6 +2,8 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -35,7 +37,7 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 			return nil, err
 		}
 	}
-	sqlStr := `SELECT id, school, filename, content FROM rosters`
+	sqlStr := `SELECT id, school, kind, filename, content FROM rosters`
 	var where []string
 	var args []any
 	if school != "" {
@@ -66,9 +68,9 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 	needle := strings.ToLower(strings.TrimSpace(q))
 	out := make([]RosterEntry, 0)
 	for rows.Next() {
-		var id, rosterSchool, filename string
+		var id, rosterSchool, rosterKind, filename string
 		var content []byte
-		if err := rows.Scan(&id, &rosterSchool, &filename, &content); err != nil {
+		if err := rows.Scan(&id, &rosterSchool, &rosterKind, &filename, &content); err != nil {
 			return nil, err
 		}
 		entries, perr := parseRosterEntries(filename, content)
@@ -80,6 +82,9 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 			e.RosterID = id
 			if e.School == "" {
 				e.School = rosterSchool
+			}
+			if rosterKind == RosterKindTeacher && strings.TrimSpace(e.ExamNo) == "" && strings.TrimSpace(e.Name) != "" {
+				e.ExamNo = CenterTeacherExamNo(e.School, e.Name)
 			}
 			if needle != "" && !entryMatches(e, needle) {
 				continue
@@ -148,6 +153,14 @@ func (s *Service) rosterCounts() (classes, students, teachers int, err error) {
 		return 0, 0, 0, err
 	}
 	return len(classSet), students, teachers, nil
+}
+
+// CenterTeacherExamNo 为教师名单中未提供准考证号的任课老师生成稳定考号：
+// 「TA」+ 8 位数字，总长度与学生准考证号一致（10 位），与教师机生成规则一致。
+func CenterTeacherExamNo(school, name string) string {
+	sum := sha1.Sum([]byte(strings.TrimSpace(school) + "\x00" + strings.TrimSpace(name)))
+	n := binary.BigEndian.Uint32(sum[:4]) % 100000000
+	return fmt.Sprintf("TA%08d", n)
 }
 
 func entryMatches(e RosterEntry, needle string) bool {
