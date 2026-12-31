@@ -34,6 +34,7 @@
 .stat-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .stat-card .num { font-size: 26px; font-weight: 700; color: var(--primary); line-height: 1.2; }
 .stat-card .num.small { font-size: 15px; font-weight: 600; word-break: break-all; }
+.stat-card .num .num-sub { font-size: 15px; font-weight: 500; color: var(--muted); }
 .stat-card .lbl { color: var(--muted); font-size: 13px; margin-top: 4px; }
 
 .form-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }

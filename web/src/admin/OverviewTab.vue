@@ -7,13 +7,15 @@
       <div class="stat-card"><div class="num">{{ info.classes }}</div><div class="lbl">班级数</div></div>
       <div class="stat-card"><div class="num">{{ info.students }}</div><div class="lbl">学生数</div></div>
       <div class="stat-card"><div class="num">{{ info.teachers }}</div><div class="lbl">教师数</div></div>
-      <div class="stat-card"><div class="num">{{ info.reported_students }}</div><div class="lbl">已上报学生</div></div>
-      <div class="stat-card"><div class="num">{{ info.students - info.reported_students }}</div><div class="lbl">未上报学生</div></div>
-      <div class="stat-card"><div class="num">{{ pct(info.reported_students, info.students) }}</div><div class="lbl">学生上报率</div></div>
-      <div class="stat-card"><div class="num">{{ info.submissions }}</div><div class="lbl">上报记录数</div></div>
+      <div class="stat-card">
+        <div class="num">{{ info.reported_students }}<span class="num-sub"> / {{ info.students }}</span></div>
+        <div class="lbl">已上报 / 学生总数 · 上报率 {{ pct(info.reported_students, info.students) }} · 未上报 {{ info.students - info.reported_students }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="num">{{ info.submissions }}</div>
+        <div class="lbl">上报记录数 · 考试 {{ info.exams }} 场 · 批次 {{ info.batches }} 次</div>
+      </div>
       <div class="stat-card"><div class="num">{{ info.rooms }}</div><div class="lbl">机房数</div></div>
-      <div class="stat-card"><div class="num">{{ info.exams }}</div><div class="lbl">考试数</div></div>
-      <div class="stat-card"><div class="num">{{ info.batches }}</div><div class="lbl">上报批次数</div></div>
       <div class="stat-card"><div class="num small">{{ fmtDateTime(info.last_report_at) || '—' }}</div><div class="lbl">最近上报时间</div></div>
     </div>
 
