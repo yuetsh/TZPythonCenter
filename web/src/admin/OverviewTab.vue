@@ -14,7 +14,6 @@
       <div class="stat-card"><div class="num">{{ info.rooms }}</div><div class="lbl">机房数</div></div>
       <div class="stat-card"><div class="num">{{ info.exams }}</div><div class="lbl">考试数</div></div>
       <div class="stat-card"><div class="num">{{ info.batches }}</div><div class="lbl">上报批次数</div></div>
-      <div class="stat-card"><div class="num">{{ info.tokens }}</div><div class="lbl">已登记机房</div></div>
       <div class="stat-card"><div class="num small">{{ fmtDateTime(info.last_report_at) || '—' }}</div><div class="lbl">最近上报时间</div></div>
     </div>
 

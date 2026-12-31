@@ -108,7 +108,12 @@ func (s *Service) Info(appName string) (Info, error) {
 	}
 	info.SchoolStudentStats = stats
 	info.ReportedStudents = reported
-	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT room_id) FROM submissions`).Scan(&info.Rooms)
+	// 机房数包含「学校与机房」中已登记的机房以及历史上报中出现过的机房。
+	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT room_id) FROM (
+		SELECT room_id FROM report_tokens WHERE room_id <> ''
+		UNION
+		SELECT room_id FROM submissions WHERE room_id <> ''
+	)`).Scan(&info.Rooms)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT room_id, exam_id, session_id FROM submissions)`).Scan(&info.Exams)
 	info.Submissions = count(`SELECT COUNT(*) FROM submissions`)
 	info.Batches = count(`SELECT COUNT(*) FROM report_batches`)
