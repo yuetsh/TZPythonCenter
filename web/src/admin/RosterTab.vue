@@ -5,7 +5,7 @@
     <div class="panel">
       <h3>上传{{ label }}</h3>
       <div class="form-hint" style="margin-bottom: 12px">
-        上传 <b>.csv</b> 或 <b>.json</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。
+        上传 <b>.csv</b>、<b>.json</b> 或 <b>.xlsx</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。
         <template v-if="isTeacher">
           教师名单库只维护一份覆盖全部学校的名单文件，上传后各校教师机可在管理台「{{ pullPath }}」中拉取，导入时按「学校」列只保留本校教师。
         </template>
@@ -26,7 +26,7 @@
           {{ uploading ? '上传中…' : '上传名单' }}
         </n-button>
         <span class="muted">{{ uploadHint }}</span>
-        <input ref="fileInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onFileChange" />
+        <input ref="fileInput" type="file" accept=".csv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display: none" @change="onFileChange" />
       </div>
       <div v-if="!isTeacher && schools.length === 0" class="form-hint" style="margin-top: 10px">
         尚未添加学校，请先到「学校与机房」添加学校后再上传名单。

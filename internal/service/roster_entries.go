@@ -151,10 +151,18 @@ func naturalLess(a, b string) bool {
 func parseRosterEntries(filename string, data []byte) ([]RosterEntry, error) {
 	name := strings.ToLower(strings.TrimSpace(filename))
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
-	if strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '[') {
+	switch {
+	case strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '['):
 		return parseRosterEntriesJSON(data)
+	case strings.HasSuffix(name, ".xlsx"):
+		records, err := parseXLSXRows(data)
+		if err != nil {
+			return nil, err
+		}
+		return parseRosterEntriesRecords(records)
+	default:
+		return parseRosterEntriesCSV(data)
 	}
-	return parseRosterEntriesCSV(data)
 }
 
 func parseRosterEntriesJSON(data []byte) ([]RosterEntry, error) {
@@ -225,6 +233,10 @@ func parseRosterEntriesCSV(data []byte) ([]RosterEntry, error) {
 		}
 		return nil, fmt.Errorf("CSV 解析失败: %w", err)
 	}
+	return parseRosterEntriesRecords(records)
+}
+
+func parseRosterEntriesRecords(records [][]string) ([]RosterEntry, error) {
 	start := 0
 	cols := map[string]int{}
 	if len(records) > 0 {

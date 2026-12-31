@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -296,5 +298,87 @@ func TestTeacherRosterGlobal(t *testing.T) {
 	// 教师名单不受学校删除限制
 	if st, out := env.adminJSON("DELETE", "/api/admin/schools/"+url.QueryEscape("椒江二职"), nil); st != http.StatusOK {
 		t.Fatalf("delete school without student rosters status=%d out=%v", st, out)
+	}
+}
+
+func buildTestXLSX(t *testing.T, rows [][]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := map[string]int{}
+	var items []string
+	var sheetRows strings.Builder
+	for ri, row := range rows {
+		rowNum := strconv.Itoa(ri + 1)
+		sheetRows.WriteString(`<row r="` + rowNum + `">`)
+		for ci, val := range row {
+			idx, ok := index[val]
+			if !ok {
+				idx = len(items)
+				index[val] = idx
+				items = append(items, val)
+			}
+			ref := string(rune('A'+ci)) + rowNum
+			sheetRows.WriteString(`<c r="` + ref + `" t="s"><v>` + strconv.Itoa(idx) + `</v></c>`)
+		}
+		sheetRows.WriteString(`</row>`)
+	}
+	var shared strings.Builder
+	shared.WriteString(`<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	for _, item := range items {
+		shared.WriteString(`<si><t>` + r.Replace(item) + `</t></si>`)
+	}
+	shared.WriteString(`</sst>`)
+	add("xl/sharedStrings.xml", shared.String())
+	add("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`)
+	add("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`+sheetRows.String()+`</sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestRosterXLSX(t *testing.T) {
+	env := setup(t)
+	env.login()
+	xlsxData := buildTestXLSX(t, [][]string{
+		{"学校", "班级", "姓名", "准考证号"},
+		{"椒江二职", "教师", "王老师", "T001"},
+		{"临海职校", "教师", "李老师", ""},
+	})
+	st, out := env.uploadRoster("", "teacher", "教师名单.xlsx", xlsxData)
+	if st != http.StatusOK {
+		t.Fatalf("upload xlsx status=%d out=%v", st, out)
+	}
+	roster, _ := out["data"].(map[string]any)
+	if roster["filename"] != "教师名单.xlsx" || roster["title"] != "教师名单" || roster["kind"] != "teacher" {
+		t.Fatalf("xlsx roster unexpected: %v", roster)
+	}
+	_, entriesOut := env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher", nil)
+	entries, _ := entriesOut["data"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("xlsx entries len=%d out=%v", len(entries), entriesOut)
+	}
+	names := map[string]string{}
+	for _, it := range entries {
+		e := it.(map[string]any)
+		names[e["name"].(string)] = e["school"].(string)
+	}
+	if names["王老师"] != "椒江二职" || names["李老师"] != "临海职校" {
+		t.Fatalf("xlsx entries parsed unexpected: %v", names)
+	}
+	if st, _ := env.uploadRoster("", "teacher", "损坏.xlsx", []byte("not a zip")); st != http.StatusBadRequest {
+		t.Fatalf("invalid xlsx status=%d, want 400", st)
 	}
 }

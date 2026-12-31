@@ -101,8 +101,12 @@ func validateRosterPayload(kind, filename string, data []byte) (string, string, 
 		if len(trimmed) == 0 {
 			return "", "", "", badRequest("文件为空")
 		}
+	case strings.HasSuffix(lower, ".xlsx"):
+		if _, err := parseXLSXRows(data); err != nil {
+			return "", "", "", badRequest(label + " Excel 解析失败：" + err.Error())
+		}
 	default:
-		return "", "", "", badRequest("仅支持 .csv 或 .json 格式的名单文件")
+		return "", "", "", badRequest("仅支持 .csv、.json 或 .xlsx 格式的名单文件")
 	}
 	return kind, label, filename, nil
 }
