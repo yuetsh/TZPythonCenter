@@ -34,27 +34,68 @@
 
     <div class="panel">
       <div class="panel-title-row">
-        <h3>名单列表</h3>
+        <div>
+          <h3>{{ label }}列表</h3>
+          <div class="form-hint" style="margin-top: 2px">按学校、班级查看已同步的{{ isTeacher ? '教师' : '学生' }}名单；同名名单重复上传会保留多份，可在“名单文件”中管理。</div>
+        </div>
         <div class="row" style="gap: 8px; align-items: center">
-          <n-select v-model:value="filterSchool" :options="filterSchoolOptions" style="width: 260px" />
-          <n-button size="small" @click="load">刷新</n-button>
+          <span class="badge info">{{ filteredEntries.length }} 人<template v-if="classCount > 0"> · {{ classCount }} 个班级</template></span>
+          <n-button size="small" @click="openFiles">名单文件（{{ list.length }}）</n-button>
         </div>
       </div>
+
+      <div class="toolbar">
+        <n-select v-model:value="filterSchool" :options="filterSchoolOptions" style="width: 240px" />
+        <n-select v-if="showClass" v-model:value="filterClass" :options="filterClassOptions" style="width: 180px" />
+        <n-input v-model:value="filterQuery" placeholder="姓名 / 准考证号 / 班级" clearable style="width: 220px" />
+        <span class="grow"></span>
+        <n-button size="small" @click="load">刷新</n-button>
+      </div>
+
       <div v-if="loading" class="empty">加载中…</div>
       <div v-else-if="list.length === 0" class="empty">{{ label }}库为空，点击上方“上传名单”添加</div>
-      <div v-else-if="filteredList.length === 0" class="empty">该校暂无{{ label }}</div>
+      <div v-else-if="filteredEntries.length === 0" class="empty">没有符合条件的{{ label }}</div>
+      <div v-else class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>学校</th>
+              <th v-if="showClass">班级</th>
+              <th>姓名</th>
+              <th v-if="showExamNo">准考证号</th>
+              <th v-if="showRoom">机房</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(e, idx) in pagedEntries" :key="idx">
+              <td><b>{{ e.school || '未归属学校' }}</b></td>
+              <td v-if="showClass">{{ e.class_name || '—' }}</td>
+              <td>{{ e.name || '—' }}</td>
+              <td v-if="showExamNo" class="mono">{{ e.exam_no || '—' }}</td>
+              <td v-if="showRoom">{{ e.room_id || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="!loading && filteredEntries.length > 0" class="pagination">
+        <span>共 {{ filteredEntries.length }} 人，第 {{ page }} / {{ pages }} 页</span>
+        <n-button size="small" :disabled="page <= 1" @click="page--">上一页</n-button>
+        <n-button size="small" :disabled="page >= pages" @click="page++">下一页</n-button>
+      </div>
+    </div>
+
+    <n-modal v-model:show="showFiles" preset="card" :title="label + '文件'" style="max-width: 960px; width: calc(100% - 32px)">
+      <div v-if="list.length === 0" class="empty">暂无{{ label }}文件</div>
       <div v-else class="table-wrap">
         <table>
           <thead>
             <tr><th>学校</th><th>名称</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th></tr>
           </thead>
           <tbody>
-            <tr v-for="r in filteredList" :key="r.id">
+            <tr v-for="r in list" :key="r.id">
               <td><b>{{ r.school || '未归属学校' }}</b></td>
-              <td>
-                <strong>{{ r.title }}</strong>
-                <div class="muted mono" style="font-size: 12px">{{ r.id }}</div>
-              </td>
+              <td>{{ r.title }}</td>
               <td class="break">{{ r.filename }}</td>
               <td class="nowrap">{{ fmtSize(r.size) }}</td>
               <td class="nowrap">{{ fmtDateTime(r.updated_at) }}</td>
@@ -68,7 +109,7 @@
           </tbody>
         </table>
       </div>
-    </div>
+    </n-modal>
   </div>
 </template>
 
@@ -81,10 +122,11 @@ const props = defineProps<{ kind: 'student' | 'teacher' }>()
 const fb = useFeedback()
 
 const ALL = '__all__'
-const UNASSIGNED = '__unassigned__'
+const PAGE_SIZE = 50
 
 const schools = ref<any[]>([])
 const list = ref<any[]>([])
+const entries = ref<any[]>([])
 const loading = ref(false)
 const uploading = ref(false)
 const uploadHint = ref('')
@@ -92,6 +134,10 @@ const error = ref('')
 const uploadSchool = ref<string | null>(null)
 const allSchools = ref(false)
 const filterSchool = ref<string>(ALL)
+const filterClass = ref<string>(ALL)
+const filterQuery = ref('')
+const page = ref(1)
+const showFiles = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const isTeacher = computed(() => props.kind === 'teacher')
@@ -101,40 +147,62 @@ const note = computed(() => (isTeacher.value ? '教师任课老师也参加考�
 
 const uploadSchoolOptions = computed(() => schools.value.map((s) => ({ label: s.name, value: s.name })))
 
-const filterSchoolOptions = computed(() => [
-  { label: '全部学校', value: ALL },
-  ...schools.value.map((s) => ({ label: s.name, value: s.name })),
-  { label: '未归属学校', value: UNASSIGNED },
-])
+const filterSchoolOptions = computed(() => {
+  const names = new Set<string>()
+  for (const s of schools.value) names.add(s.name)
+  for (const e of entries.value) if (e.school) names.add(e.school)
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  return [{ label: '全部学校', value: ALL }, ...sorted.map((name) => ({ label: name, value: name }))]
+})
 
-const filteredList = computed(() => {
-  const f = filterSchool.value
-  const rows = list.value.filter((r) => {
-    if (f === ALL) return true
-    if (f === UNASSIGNED) return !r.school
-    return r.school === f
-  })
-  return [...rows].sort((a, b) => {
-    const sa = a.school || ''
-    const sb = b.school || ''
-    if (sa !== sb) {
-      if (!sa) return 1
-      if (!sb) return -1
-      return sa.localeCompare(sb, 'zh-CN')
-    }
-    return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
-  })
+const showClass = computed(() => !isTeacher.value || entries.value.some((e) => e.class_name))
+const showExamNo = computed(() => !isTeacher.value || entries.value.some((e) => e.exam_no))
+const showRoom = computed(() => entries.value.some((e) => e.room_id))
+
+const bySchool = computed(() => entries.value.filter((e) => filterSchool.value === ALL || e.school === filterSchool.value))
+
+const filterClassOptions = computed(() => {
+  const names = new Set<string>()
+  for (const e of bySchool.value) if (e.class_name) names.add(e.class_name)
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+  return [{ label: '全部班级', value: ALL }, ...sorted.map((name) => ({ label: name, value: name }))]
+})
+
+const filteredEntries = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  return bySchool.value
+    .filter((e) => filterClass.value === ALL || e.class_name === filterClass.value)
+    .filter((e) => {
+      if (!q) return true
+      return [e.school, e.class_name, e.name, e.exam_no, e.room_id].some((v) => String(v || '').toLowerCase().includes(q))
+    })
+})
+
+const classCount = computed(() => new Set(bySchool.value.map((e) => e.class_name).filter(Boolean)).size)
+const pages = computed(() => Math.max(1, Math.ceil(filteredEntries.value.length / PAGE_SIZE)))
+const pagedEntries = computed(() => filteredEntries.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
+
+watch([filterSchool, filterClass, filterQuery], () => {
+  page.value = 1
+})
+watch(filterSchool, () => {
+  filterClass.value = ALL
+})
+watch(pages, (p) => {
+  if (page.value > p) page.value = p
 })
 
 async function load() {
   loading.value = true
   try {
-    const [rosterList, schoolList] = await Promise.all([
+    const [rosterList, schoolList, entryList] = await Promise.all([
       adminApi<any[]>('GET', '/api/admin/rosters?kind=' + props.kind),
       adminApi<any[]>('GET', '/api/admin/schools'),
+      adminApi<any[]>('GET', '/api/admin/roster-entries?kind=' + props.kind),
     ])
     list.value = rosterList || []
     schools.value = schoolList || []
+    entries.value = entryList || []
     if (!uploadSchool.value || !schools.value.some((s) => s.name === uploadSchool.value)) {
       uploadSchool.value = schools.value.length ? schools.value[0].name : null
     }
@@ -144,6 +212,10 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function openFiles() {
+  showFiles.value = true
 }
 
 function triggerUpload() {
@@ -203,6 +275,10 @@ watch(
     uploadHint.value = ''
     allSchools.value = false
     filterSchool.value = ALL
+    filterClass.value = ALL
+    filterQuery.value = ''
+    page.value = 1
+    showFiles.value = false
     load()
   },
 )

@@ -57,6 +57,16 @@ func (s *Server) adminListRosters(w http.ResponseWriter, r *http.Request) {
 	ok(w, list)
 }
 
+func (s *Server) adminListRosterEntries(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list, err := s.svc.ListRosterEntries(q.Get("school"), q.Get("kind"), q.Get("q"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, list)
+}
+
 func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
 	const maxSize = 10 << 20
 	r.Body = http.MaxBytesReader(w, r.Body, maxSize+2<<20)

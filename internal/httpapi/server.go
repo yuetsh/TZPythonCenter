@@ -109,6 +109,7 @@ func (s *Server) routes() {
 			r.Delete("/papers/{id}", s.adminDeletePaper)
 			r.Get("/rosters", s.adminListRosters)
 			r.Post("/rosters", s.adminUploadRoster)
+			r.Get("/roster-entries", s.adminListRosterEntries)
 			r.Get("/rosters/{id}/download", s.publicRosterDownload)
 			r.Delete("/rosters/{id}", s.adminDeleteRoster)
 			r.Post("/backup", s.adminBackup)
