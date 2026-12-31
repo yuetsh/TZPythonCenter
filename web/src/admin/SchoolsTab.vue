@@ -15,57 +15,75 @@
 
     <div class="panel">
       <div class="panel-title-row">
-        <h3>学校列表</h3>
-        <n-button size="small" @click="load">刷新</n-button>
+        <div>
+          <h3>学校列表</h3>
+          <div class="form-hint" style="margin-top: 2px">每个学校下直接维护机房；同一「学校 + 机房名称」视为同一个机房。</div>
+        </div>
+        <div class="row" style="gap: 8px; align-items: center">
+          <span class="badge info">{{ schools.length }} 所学校 · {{ tokens.length }} 个机房</span>
+          <n-input v-model:value="filterText" size="small" clearable placeholder="搜索学校或机房" style="width: 200px" />
+          <n-button size="small" @click="load">刷新</n-button>
+        </div>
       </div>
-      <div class="form-hint" style="margin-bottom: 12px">每个学校下直接维护机房；同一「学校 + 机房名称」视为同一个机房。</div>
 
       <div v-if="loading" class="empty">加载中…</div>
       <div v-else-if="schools.length === 0" class="empty">尚未添加学校，请先在上方添加学校</div>
-      <div v-else class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>学校</th><th>机房</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="sc in schools" :key="sc.name">
-              <td><b>{{ sc.name }}</b></td>
-              <td>
-                <div class="room-list">
-                  <div v-for="t in roomsOf(sc.name)" :key="t.id" class="room-item">
-                    <span class="room-name">{{ tokenRoomName(t) }}</span>
-                    <n-button size="small" @click="openRoomEdit(t)">编辑</n-button>
-                    <n-button size="small" type="error" secondary @click="removeRoom(t)">删除</n-button>
-                  </div>
-                  <div v-if="roomsOf(sc.name).length === 0" class="muted">暂无机房</div>
-                </div>
-                <div class="room-add">
-                  <n-input v-model:value="roomInputs[sc.name]" placeholder="机房名称，如 301" @keyup.enter="addRoom(sc.name)" />
-                  <n-button size="small" type="primary" @click="addRoom(sc.name)">添加机房</n-button>
-                </div>
-              </td>
-              <td class="nowrap">
-                <div class="actions">
-                  <n-button size="small" @click="openSchoolEdit(sc.name)">编辑</n-button>
-                  <n-button size="small" type="error" secondary @click="removeSchool(sc.name)">删除</n-button>
-                </div>
-              </td>
-            </tr>
-            <tr v-for="o in orphans" :key="'orphan-' + o.school">
-              <td><b>{{ o.school || '未归属学校' }}</b></td>
-              <td>
-                <div class="room-list">
-                  <div v-for="t in o.rooms" :key="t.id" class="room-item">
-                    <span class="room-name">{{ tokenRoomName(t) }}</span>
-                    <n-button size="small" @click="openRoomEdit(t)">编辑</n-button>
-                    <n-button size="small" type="error" secondary @click="removeRoom(t)">删除</n-button>
-                  </div>
-                </div>
-              </td>
-              <td class="nowrap">—</td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-else-if="filteredSchools.length === 0" class="empty">没有匹配「{{ filterText }}」的学校或机房</div>
+      <div v-else class="school-grid">
+        <div v-for="sc in filteredSchools" :key="sc.name" class="school-card">
+          <div class="school-head">
+            <div class="school-avatar">{{ sc.name.slice(0, 1) }}</div>
+            <div class="school-title">
+              <div class="school-name" :title="sc.name">{{ sc.name }}</div>
+              <div class="school-sub">{{ roomsOf(sc.name).length }} 个机房</div>
+            </div>
+            <div class="school-actions">
+              <n-button size="tiny" quaternary @click="openSchoolEdit(sc.name)">编辑</n-button>
+              <n-button size="tiny" quaternary type="error" @click="removeSchool(sc.name)">删除</n-button>
+            </div>
+          </div>
+          <div class="school-body">
+            <div class="room-chips">
+              <div v-for="t in roomsOf(sc.name)" :key="t.id" class="room-chip">
+                <span class="room-chip-name">{{ tokenRoomName(t) }}</span>
+                <button class="icon-btn" type="button" title="编辑机房" aria-label="编辑机房" @click="openRoomEdit(t)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                </button>
+                <button class="icon-btn danger" type="button" title="删除机房" aria-label="删除机房" @click="removeRoom(t)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                </button>
+              </div>
+              <span v-if="roomsOf(sc.name).length === 0" class="muted room-empty">暂无机房</span>
+            </div>
+          </div>
+          <div class="school-foot">
+            <n-input v-model:value="roomInputs[sc.name]" size="small" placeholder="机房名称，如 301" @keyup.enter="addRoom(sc.name)" />
+            <n-button size="small" type="primary" secondary @click="addRoom(sc.name)">添加机房</n-button>
+          </div>
+        </div>
+
+        <div v-for="o in filteredOrphans" :key="'orphan-' + o.school" class="school-card orphan">
+          <div class="school-head">
+            <div class="school-avatar warn">!</div>
+            <div class="school-title">
+              <div class="school-name">{{ o.school || '未归属学校' }}</div>
+              <div class="school-sub">未在学校列表中登记 · {{ o.rooms.length }} 个机房</div>
+            </div>
+          </div>
+          <div class="school-body">
+            <div class="room-chips">
+              <div v-for="t in o.rooms" :key="t.id" class="room-chip">
+                <span class="room-chip-name">{{ tokenRoomName(t) }}</span>
+                <button class="icon-btn" type="button" title="编辑机房" aria-label="编辑机房" @click="openRoomEdit(t)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                </button>
+                <button class="icon-btn danger" type="button" title="删除机房" aria-label="删除机房" @click="removeRoom(t)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -123,6 +141,7 @@ const newSchoolName = ref('')
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
+const filterText = ref('')
 
 const showSchoolEdit = ref(false)
 const editSchoolOld = ref('')
@@ -137,8 +156,12 @@ function tokenRoomName(t: any) {
   return t.room_name || t.room_id || t.name || '—'
 }
 
+function roomSort(a: any, b: any) {
+  return tokenRoomName(a).localeCompare(tokenRoomName(b), 'zh-CN', { numeric: true })
+}
+
 function roomsOf(school: string) {
-  return tokens.value.filter((t) => (t.school || '') === school)
+  return tokens.value.filter((t) => (t.school || '') === school).sort(roomSort)
 }
 
 const orphans = computed(() => {
@@ -150,7 +173,25 @@ const orphans = computed(() => {
     if (!map.has(sch)) map.set(sch, [])
     map.get(sch)!.push(t)
   }
-  return [...map.entries()].map(([school, rooms]) => ({ school, rooms }))
+  return [...map.entries()].map(([school, rooms]) => ({ school, rooms: [...rooms].sort(roomSort) }))
+})
+
+const query = computed(() => filterText.value.trim().toLowerCase())
+
+const filteredSchools = computed(() => {
+  const q = query.value
+  if (!q) return schools.value
+  return schools.value.filter(
+    (sc) => sc.name.toLowerCase().includes(q) || roomsOf(sc.name).some((t) => tokenRoomName(t).toLowerCase().includes(q)),
+  )
+})
+
+const filteredOrphans = computed(() => {
+  const q = query.value
+  if (!q) return orphans.value
+  return orphans.value.filter(
+    (o) => (o.school || '').toLowerCase().includes(q) || o.rooms.some((t) => tokenRoomName(t).toLowerCase().includes(q)),
+  )
 })
 
 async function load() {
@@ -277,3 +318,98 @@ async function removeRoom(t: any) {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.school-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  gap: 14px;
+}
+.school-card {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: box-shadow .15s, border-color .15s;
+}
+.school-card:hover {
+  border-color: #c7d2e4;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, .06);
+}
+.school-card.orphan { border-style: dashed; }
+.school-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 14px 10px;
+}
+.school-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #eff6ff;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.school-avatar.warn { background: #fef3c7; color: var(--warn); }
+.school-title { flex: 1; min-width: 0; }
+.school-name {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.35;
+  word-break: break-all;
+}
+.school-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.school-actions { display: flex; gap: 2px; flex: none; margin: -2px -4px 0 0; }
+.school-body { flex: 1; padding: 0 14px 12px; }
+.room-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.room-empty { font-size: 13px; }
+.room-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: background .12s, border-color .12s;
+}
+.room-chip:hover { background: #fff; border-color: #bfdbfe; }
+.room-chip-name { font-weight: 600; margin-right: 2px; }
+.icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.icon-btn:hover { background: #e2e8f0; color: var(--primary); }
+.icon-btn.danger:hover { background: #fee2e2; color: var(--err); }
+.school-foot {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-top: 1px solid var(--line);
+}
+.school-foot .n-input { flex: 1; min-width: 0; }
+@media (max-width: 900px) {
+  .school-grid { grid-template-columns: 1fr; }
+}
+</style>
