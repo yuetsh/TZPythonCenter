@@ -154,7 +154,7 @@ var reportRoomMu sync.Mutex
 
 // AuthenticateReport 识别上报机房：
 //   - 携带 Authorization: Bearer <token> 时按原令牌方式鉴权（若带 X-Signature 同时校验 HMAC-SHA256）；
-//   - 未携带令牌时按请求体里的学校、机房名称、教师姓名识别机房，首次出现自动建档。
+//   - 未携带令牌时按请求体里的学校、机房名称识别机房，首次出现自动建档。
 func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byte) (*ReportToken, error) {
 	authHeader = strings.TrimSpace(authHeader)
 	if authHeader == "" {
@@ -202,18 +202,14 @@ func (s *Service) resolveRoomByInfo(rawBody []byte) (*ReportToken, error) {
 	}
 	school := strings.TrimSpace(batch.School)
 	roomName := strings.TrimSpace(batch.RoomName)
-	teacher := strings.TrimSpace(batch.TeacherName)
-	if school == "" || roomName == "" || teacher == "" {
-		return nil, unauthorized("缺少上报凭据：请填写学校名称、机房名称和教师姓名（或配置机房上报码）")
+	if school == "" || roomName == "" {
+		return nil, unauthorized("缺少上报凭据：请填写学校名称和机房名称（或配置机房上报码）")
 	}
 	if len(school) > 100 {
 		return nil, badRequest("学校名称过长")
 	}
 	if len(roomName) > 64 {
 		return nil, badRequest("机房名称过长")
-	}
-	if len(teacher) > 64 {
-		return nil, badRequest("教师姓名过长")
 	}
 
 	reportRoomMu.Lock()

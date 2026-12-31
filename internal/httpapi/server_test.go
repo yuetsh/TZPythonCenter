@@ -405,26 +405,18 @@ func TestClearAllData(t *testing.T) {
 	}
 }
 
-func TestReportIngestBySchoolRoomTeacher(t *testing.T) {
+func TestReportIngestBySchoolRoom(t *testing.T) {
 	env := setup(t)
 	rec := sampleRecord("S100", 1, "2026-12-30T03:00:00Z", 35)
 	rec.ExamID = "e_002"
+	// 不带令牌，仅凭学校+机房名称上报（教师姓名可选）
 	body, err := json.Marshal(model.ReportBatch{
-		School: "台州市第一职业技术学校", RoomName: "1号机房", TeacherName: "李老师",
+		School: "台州市第一职业技术学校", RoomName: "1号机房",
 		ExamID: "e_002", BatchID: "batch-free-1", Records: []model.ReportRecord{rec},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 缺少教师姓名 -> 401
-	noTeacher, _ := json.Marshal(model.ReportBatch{
-		School: "台州市第一职业技术学校", RoomName: "1号机房",
-		ExamID: "e_002", BatchID: "batch-free-0", Records: []model.ReportRecord{rec},
-	})
-	if st, _ := env.postReport(noTeacher, "", "", ""); st != http.StatusUnauthorized {
-		t.Fatalf("missing teacher status = %d, want 401", st)
-	}
-	// 不带令牌，仅凭学校+机房+教师姓名上报
 	if st, out := env.postReport(body, "", "", ""); st != http.StatusOK {
 		t.Fatalf("free ingest status = %d %v", st, out)
 	}
@@ -446,19 +438,19 @@ func TestReportIngestBySchoolRoomTeacher(t *testing.T) {
 		t.Fatalf("items = %v", items)
 	}
 	got := items[0].(map[string]any)
-	if got["school"] != "台州市第一职业技术学校" || got["room_name"] != "1号机房" || got["teacher_name"] != "李老师" {
-		t.Fatalf("school/room/teacher unexpected: %v", got)
+	if got["school"] != "台州市第一职业技术学校" || got["room_name"] != "1号机房" {
+		t.Fatalf("school/room unexpected: %v", got)
 	}
 	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
 	foundBatch := false
 	for _, b := range out["data"].([]any) {
 		bm := b.(map[string]any)
-		if bm["batch_id"] == "batch-free-1" && bm["teacher_name"] == "李老师" {
+		if bm["batch_id"] == "batch-free-1" {
 			foundBatch = true
 		}
 	}
 	if !foundBatch {
-		t.Fatalf("batch teacher_name not recorded: %v", out["data"])
+		t.Fatalf("batch not recorded: %v", out["data"])
 	}
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
 	if len(out["data"].([]any)) != 1 {

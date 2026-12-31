@@ -687,7 +687,7 @@
   function renderTokens() {
     var el = $('tab-tokens');
     var html = '<div class="card"><h2>添加学校机房</h2>' +
-      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称、教师姓名</b>即可直接上报，首次上报时中心会自动登记该学校机房。也可以在这里提前添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
+      '<div class="hint" style="margin-bottom:12px">教师机在管理台「AI 与上报 → 上报配置」中填写<b>学校名称、机房名称</b>即可直接上报，首次上报时中心会自动登记该学校机房。也可以在这里提前添加机房；同一「学校 + 机房名称」视为同一个机房。</div>' +
       '<div class="form-row">' +
       '<div class="field"><label>学校</label><input type="text" id="tokSchool" placeholder="如：台州市第一职业技术学校"></div>' +
       '<div class="field"><label>机房</label><input type="text" id="tokRoomName" placeholder="如：1号机房"></div>' +
@@ -970,7 +970,7 @@
     var reportUrl = window.location.origin + '/api/report';
     $('tab-settings').innerHTML =
       '<div class="card"><h2>上报地址</h2>' +
-      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址以及学校名称、机房名称、教师姓名即可上报，无需上报码。</div>' +
+      '<div class="hint" style="margin-bottom:12px">在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址以及学校名称、机房名称即可上报，无需上报码。</div>' +
       '<div class="form-row">' +
       '<div class="field" style="flex:1"><label>API 上报地址</label>' +
       '<input type="text" class="mono" id="reportUrl" readonly value="' + esc(reportUrl) + '"></div>' +
