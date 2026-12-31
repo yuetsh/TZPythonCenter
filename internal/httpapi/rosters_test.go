@@ -381,4 +381,37 @@ func TestRosterXLSX(t *testing.T) {
 	if st, _ := env.uploadRoster("", "teacher", "损坏.xlsx", []byte("not a zip")); st != http.StatusBadRequest {
 		t.Fatalf("invalid xlsx status=%d, want 400", st)
 	}
+	// 数值单元格的准考证号按文本解析
+	numXLSX := buildTestXLSXNumbers(t)
+	if st, _ := env.uploadRoster("", "teacher", "数值考号.xlsx", numXLSX); st != http.StatusOK {
+		t.Fatalf("upload numeric xlsx status=%d", st)
+	}
+	_, entriesOut = env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher&q="+url.QueryEscape("2026001"), nil)
+	entries, _ = entriesOut["data"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["exam_no"] != "2026001" {
+		t.Fatalf("numeric exam_no should be text: %v", entriesOut)
+	}
+}
+
+func buildTestXLSXNumbers(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	add("xl/workbook.xml", `<?xml version="1.0"?><workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+	add("xl/worksheets/sheet1.xml", `<?xml version="1.0"?><worksheet><sheetData>`+
+		`<row r="1"><c r="A1" t="inlineStr"><is><t>准考证号</t></is></c><c r="B1" t="inlineStr"><is><t>姓名</t></is></c><c r="C1" t="inlineStr"><is><t>学校</t></is></c></row>`+
+		`<row r="2"><c r="A2"><v>2026001.0</v></c><c r="B2" t="inlineStr"><is><t>张三</t></is></c><c r="C2" t="inlineStr"><is><t>椒江二职</t></is></c></row>`+
+		`</sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
