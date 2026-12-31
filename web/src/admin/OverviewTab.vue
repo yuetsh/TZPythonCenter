@@ -3,8 +3,10 @@
     <n-alert v-if="error" type="error" :bordered="false" style="margin-bottom: 14px">{{ error }}</n-alert>
 
     <div class="grid-stats" v-if="info">
-      <div class="stat-card"><div class="num">{{ info.schools }}</div><div class="lbl">学校数</div></div>
-      <div class="stat-card"><div class="num">{{ info.classes }}</div><div class="lbl">班级数</div></div>
+      <div class="stat-card">
+        <div class="num">{{ info.schools }}<span class="num-sub"> / {{ info.classes }}</span></div>
+        <div class="lbl">学校数 / 班级数</div>
+      </div>
       <div class="stat-card"><div class="num">{{ info.students }}</div><div class="lbl">学生数</div></div>
       <div class="stat-card"><div class="num">{{ info.teachers }}</div><div class="lbl">教师数</div></div>
       <div class="stat-card">
