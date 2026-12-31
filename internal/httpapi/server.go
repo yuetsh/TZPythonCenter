@@ -73,6 +73,7 @@ func (s *Server) routes() {
 	r.Get("/api/directory", s.directory)
 	r.Get("/api/papers", s.publicPapers)
 	r.Get("/api/papers/{id}/download", s.publicPaperDownload)
+	r.Get("/api/papers/{id}/answers", s.publicPaperAnswers)
 	r.Get("/api/rosters", s.publicRosters)
 	r.Get("/api/rosters/{id}/download", s.publicRosterDownload)
 
@@ -104,7 +105,7 @@ func (s *Server) routes() {
 			r.Post("/papers", s.adminUploadPaper)
 			r.Post("/papers/save", s.adminSavePaperDoc)
 			r.Get("/papers/{id}", s.adminGetPaperDoc)
-			r.Get("/papers/{id}/download", s.publicPaperDownload)
+			r.Get("/papers/{id}/download", s.adminPaperDownload)
 			r.Get("/papers/{id}/images/{name}", s.adminPaperImage)
 			r.Delete("/papers/{id}", s.adminDeletePaper)
 			r.Get("/rosters", s.adminListRosters)

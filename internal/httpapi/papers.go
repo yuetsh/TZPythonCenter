@@ -5,6 +5,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -22,8 +23,18 @@ func (s *Server) publicPapers(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{"papers": list})
 }
 
+// publicPaperDownload 公开下载给教师机：不包含正确答案。
 func (s *Server) publicPaperDownload(w http.ResponseWriter, r *http.Request) {
-	p, data, filename, err := s.svc.GetPaperFile(chi.URLParam(r, "id"))
+	s.paperDownload(w, r, false)
+}
+
+// adminPaperDownload 管理端下载：保留完整试卷内容（含正确答案）。
+func (s *Server) adminPaperDownload(w http.ResponseWriter, r *http.Request) {
+	s.paperDownload(w, r, true)
+}
+
+func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAnswers bool) {
+	p, data, filename, err := s.svc.GetPaperFile(chi.URLParam(r, "id"), includeAnswers)
 	if err != nil {
 		s.respondErr(w, err)
 		return
@@ -42,6 +53,24 @@ func (s *Server) publicPaperDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
+}
+
+// publicPaperAnswers 供教师机考后凭上报令牌获取试卷答案用于本地判分。
+func (s *Server) publicPaperAnswers(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
+		fail(w, http.StatusUnauthorized, 40100, "请提供机房上报令牌")
+		return
+	}
+	if _, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	answers, err := s.svc.GetPaperAnswers(chi.URLParam(r, "id"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, answers)
 }
 
 // ---------- 管理端试卷库接口 ----------

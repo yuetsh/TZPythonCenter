@@ -111,7 +111,7 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 		Questions:       parsed.Paper.Questions,
 	}
 	doc.QuestionCount, doc.TotalScore = paperCounts(&parsed.Paper)
-	fileData, outName, err := buildPaperFile(doc, parsed.Images)
+	fileData, outName, err := buildPaperFile(doc, parsed.Images, true)
 	if err != nil {
 		return Paper{}, err
 	}
@@ -221,7 +221,7 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 		doc.MultiplePartial = parsed.Paper.MultiplePartial
 		doc.Questions = parsed.Paper.Questions
 		doc.QuestionCount, doc.TotalScore = paperCounts(&parsed.Paper)
-		fileData, outName, berr := buildPaperFile(&doc, parsed.Images)
+		fileData, outName, berr := buildPaperFile(&doc, parsed.Images, true)
 		if berr != nil {
 			return nil, berr
 		}
@@ -428,7 +428,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 			allImages[name] = img
 		}
 	}
-	fileData, outName, err := buildPaperFile(doc, allImages)
+	fileData, outName, err := buildPaperFile(doc, allImages, true)
 	if err != nil {
 		return nil, err
 	}
@@ -466,8 +466,9 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	return doc, nil
 }
 
-// GetPaperFile 生成供教师机下载的试卷文件（无图片为 .json，有图片为含 images/ 的 .zip）。
-func (s *Service) GetPaperFile(id string) (Paper, []byte, string, error) {
+// GetPaperFile 生成试卷下载文件（无图片为 .json，有图片为含 images/ 的 .zip）。
+// includeAnswers=false 用于公开下载给教师机：文件不包含正确答案。
+func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, string, error) {
 	doc, err := s.GetPaperDoc(id)
 	if err != nil {
 		return Paper{}, nil, "", err
@@ -476,7 +477,7 @@ func (s *Service) GetPaperFile(id string) (Paper, []byte, string, error) {
 	if err != nil {
 		return Paper{}, nil, "", err
 	}
-	data, filename, err := buildPaperFile(doc, images)
+	data, filename, err := buildPaperFile(doc, images, includeAnswers)
 	if err != nil {
 		return Paper{}, nil, "", err
 	}
@@ -484,6 +485,43 @@ func (s *Service) GetPaperFile(id string) (Paper, []byte, string, error) {
 	p.Filename = filename
 	p.Size = int64(len(data))
 	return p, data, filename, nil
+}
+
+// PaperAnswerItem 是试卷单题的答案信息，供教师机考后获取用于判分。
+type PaperAnswerItem struct {
+	ID        string            `json:"id"`
+	Type      string            `json:"type"`
+	Answer    json.RawMessage   `json:"answer,omitempty"`
+	Blanks    []model.BlankSpec `json:"blanks,omitempty"`
+	Reference string            `json:"reference,omitempty"`
+}
+
+// PaperAnswers 是一份试卷的答案集合。
+type PaperAnswers struct {
+	PaperID   string            `json:"paper_id"`
+	Questions []PaperAnswerItem `json:"questions"`
+}
+
+// GetPaperAnswers 返回试卷各题的正确答案/参考答案（仅限凭上报令牌的教师机在考后获取）。
+func (s *Service) GetPaperAnswers(id string) (*PaperAnswers, error) {
+	doc, err := s.GetPaperDoc(id)
+	if err != nil {
+		return nil, err
+	}
+	out := &PaperAnswers{PaperID: doc.ID, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
+	for _, q := range doc.Questions {
+		item := PaperAnswerItem{ID: q.ID, Type: q.Type}
+		switch q.Type {
+		case "program":
+			item.Reference = q.Reference
+		case "blank":
+			item.Blanks = q.Blanks
+		default:
+			item.Answer = q.Answer
+		}
+		out.Questions = append(out.Questions, item)
+	}
+	return out, nil
 }
 
 // GetPaperImage 返回试卷题干图片。

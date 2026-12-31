@@ -139,8 +139,9 @@ func TestPaperLibrary(t *testing.T) {
 		DurationMin int    `json:"duration_min"`
 		Paper       struct {
 			Questions []struct {
-				ID   string `json:"id"`
-				Type string `json:"type"`
+				ID     string          `json:"id"`
+				Type   string          `json:"type"`
+				Answer json.RawMessage `json:"answer"`
 			} `json:"questions"`
 		} `json:"paper"`
 	}
@@ -150,10 +151,38 @@ func TestPaperLibrary(t *testing.T) {
 	if downloaded.Title != "数据中心模拟卷" || downloaded.DurationMin != 45 || len(downloaded.Paper.Questions) != 1 || downloaded.Paper.Questions[0].ID != "q1" {
 		t.Fatalf("download content unexpected: %+v", downloaded)
 	}
+	if len(downloaded.Paper.Questions[0].Answer) != 0 || strings.Contains(string(got), `"answer"`) {
+		t.Fatalf("public paper download must not contain answers: %s", got)
+	}
 	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
 	}
 
+	// 答案接口需要机房上报令牌，令牌正确时才返回答案
+	answersURL := env.srv.URL + "/api/papers/" + paperID + "/answers"
+	resp, err = http.Get(answersURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("answers without token status=%d, want 401", resp.StatusCode)
+	}
+	tok, err := env.svc.CreateToken("", "", "测试机房", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, answersURL, nil)
+	req.Header.Set("Authorization", "Bearer "+tok.Token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answerBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(answerBody), `"answer":true`) {
+		t.Fatalf("answers with token status=%d body=%s", resp.StatusCode, answerBody)
+	}
 	// 管理端列表
 	st, out = env.adminJSON("GET", "/api/admin/papers", nil)
 	if st != http.StatusOK || len(out["data"].([]any)) != 2 {

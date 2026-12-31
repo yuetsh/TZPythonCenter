@@ -708,7 +708,29 @@ type paperExportDoc struct {
 	Paper       model.Paper `json:"paper"`
 }
 
-func buildPaperFile(doc *PaperDoc, images map[string]PaperImage) ([]byte, string, error) {
+// stripPaperAnswers 返回去掉正确答案与参考答案的试卷副本，用于下发给教师机。
+func stripPaperAnswers(p *model.Paper) *model.Paper {
+	if p == nil {
+		return &model.Paper{}
+	}
+	out := &model.Paper{MultiplePartial: p.MultiplePartial, Questions: make([]model.Question, len(p.Questions))}
+	for i, q := range p.Questions {
+		nq := q
+		nq.Answer = nil
+		nq.Reference = ""
+		if len(q.Blanks) > 0 {
+			nq.Blanks = make([]model.BlankSpec, len(q.Blanks))
+			for j, b := range q.Blanks {
+				nq.Blanks[j] = model.BlankSpec{Accept: []string{}, IgnoreCase: b.IgnoreCase, Trim: b.Trim}
+			}
+		}
+		out.Questions[i] = nq
+	}
+	return out
+}
+
+// buildPaperFile 生成试卷导出文件；includeAnswers=false 时移除正确答案（用于公开下载给教师机）。
+func buildPaperFile(doc *PaperDoc, images map[string]PaperImage, includeAnswers bool) ([]byte, string, error) {
 	prefix := "/api/admin/papers/" + doc.ID + "/images/"
 	exported := model.Paper{MultiplePartial: doc.MultiplePartial, Questions: make([]model.Question, 0, len(doc.Questions))}
 	referenced := map[string]bool{}
@@ -721,6 +743,9 @@ func buildPaperFile(doc *PaperDoc, images map[string]PaperImage) ([]byte, string
 		q = nq
 		nq.Images = nil
 		exported.Questions = append(exported.Questions, nq)
+	}
+	if !includeAnswers {
+		exported = *stripPaperAnswers(&exported)
 	}
 	payload, err := json.MarshalIndent(paperExportDoc{Title: doc.Title, DurationMin: doc.DurationMin, Paper: exported}, "", "  ")
 	if err != nil {
