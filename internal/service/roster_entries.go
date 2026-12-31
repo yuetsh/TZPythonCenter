@@ -106,6 +106,50 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 	return out, nil
 }
 
+// rosterCounts 统计名单库中的学生数、教师数和班级数（按「学校+班级」去重，忽略空班级）。
+// 学生名单按文件记录累计；教师名单为全局共享，所有教师记录计入教师数。
+func (s *Service) rosterCounts() (classes, students, teachers int, err error) {
+	rows, err := s.db.Query(`SELECT id, school, kind, filename, content FROM rosters`)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer rows.Close()
+
+	classSet := map[string]struct{}{}
+	for rows.Next() {
+		var id, rosterSchool, kind, filename string
+		var content []byte
+		if err := rows.Scan(&id, &rosterSchool, &kind, &filename, &content); err != nil {
+			return 0, 0, 0, err
+		}
+		entries, perr := parseRosterEntries(filename, content)
+		if perr != nil {
+			s.logf("名单解析失败，已跳过 [%s] %s: %v", rosterSchool, filename, perr)
+			continue
+		}
+		if kind == RosterKindTeacher {
+			teachers += len(entries)
+			continue
+		}
+		students += len(entries)
+		for _, e := range entries {
+			cls := strings.TrimSpace(e.ClassName)
+			if cls == "" {
+				continue
+			}
+			sch := strings.TrimSpace(e.School)
+			if sch == "" {
+				sch = strings.TrimSpace(rosterSchool)
+			}
+			classSet[sch+"\x00"+cls] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, 0, err
+	}
+	return len(classSet), students, teachers, nil
+}
+
 func entryMatches(e RosterEntry, needle string) bool {
 	for _, v := range []string{e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID} {
 		if strings.Contains(strings.ToLower(v), needle) {

@@ -74,6 +74,12 @@ type SubmissionFilter struct {
 type Info struct {
 	AppName       string     `json:"app_name"`
 	Version       string     `json:"version"`
+	Schools       int        `json:"schools"`
+	Classes       int        `json:"classes"`
+	Students      int        `json:"students"`
+	Teachers      int        `json:"teachers"`
+	ReportedStudents int     `json:"reported_students"`
+	SchoolStudentStats []SchoolStudentStat `json:"school_student_stats"`
 	Rooms         int        `json:"rooms"`
 	Exams         int        `json:"exams"`
 	Submissions   int        `json:"submissions"`
@@ -90,6 +96,18 @@ func (s *Service) Info(appName string) (Info, error) {
 		_ = s.db.QueryRow(q).Scan(&n)
 		return n
 	}
+	info.Schools = count(`SELECT COUNT(*) FROM schools`)
+	classes, students, teachers, err := s.rosterCounts()
+	if err != nil {
+		return info, err
+	}
+	info.Classes, info.Students, info.Teachers = classes, students, teachers
+	stats, reported, err := s.studentReportStats()
+	if err != nil {
+		return info, err
+	}
+	info.SchoolStudentStats = stats
+	info.ReportedStudents = reported
 	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT room_id) FROM submissions`).Scan(&info.Rooms)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT room_id, exam_id, session_id FROM submissions)`).Scan(&info.Exams)
 	info.Submissions = count(`SELECT COUNT(*) FROM submissions`)
