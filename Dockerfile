@@ -3,8 +3,8 @@ FROM oven/bun:1-alpine AS web
 
 WORKDIR /web
 
-COPY web/package.json web/package-lock.json ./
-RUN bun install
+COPY web/package.json web/bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY web/ ./
 RUN bun run build

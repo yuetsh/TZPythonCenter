@@ -9,9 +9,9 @@ export CGO_ENABLED=0
 if [ "${SKIP_WEB:-0}" != "1" ]; then
   echo "==> 构建前端 (web/dist)"
   if [ ! -d web/node_modules ]; then
-    (cd web && npm install)
+    (cd web && bun install)
   fi
-  (cd web && npm run build)
+  (cd web && bun run build)
 fi
 
 mkdir -p dist
