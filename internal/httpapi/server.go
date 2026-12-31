@@ -414,7 +414,7 @@ func parseFilter(r *http.Request) service.SubmissionFilter {
 	page, _ := strconv.Atoi(q.Get("page"))
 	pageSize, _ := strconv.Atoi(q.Get("page_size"))
 	return service.SubmissionFilter{
-		School: q.Get("school"), RoomID: q.Get("room_id"), ExamID: q.Get("exam_id"), Q: q.Get("q"),
+		School: q.Get("school"), RoomID: q.Get("room_id"), ExamID: q.Get("exam_id"), SessionID: q.Get("session_id"), Q: q.Get("q"),
 		Page: page, PageSize: pageSize,
 	}
 }

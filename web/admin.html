@@ -171,7 +171,7 @@
     tab: 'overview',
     rooms: [],
     exams: [],
-    filter: { school: '', room_id: '', exam_id: '', q: '', page: 1, page_size: 50 },
+    filter: { school: '', room_id: '', session_id: '', q: '', page: 1, page_size: 50 },
     total: 0,
     items: [],
     tokens: []
@@ -383,7 +383,7 @@
   function batchesTable(list) {
     if (!list || !list.length) return '<div class="empty">暂无上报批次</div>';
     var html = '<div class="table-wrap"><table><thead><tr>' +
-      '<th class="nowrap">时间</th><th>状态</th><th>学校</th><th>机房</th><th>教师</th><th>考试 ID</th>' +
+      '<th class="nowrap">时间</th><th>状态</th><th>学校</th><th>机房</th><th>教师</th><th>考试 ID</th><th>场次</th>' +
       '<th>记录数</th><th>新增</th><th>更新</th><th>忽略</th><th>来源 IP</th><th>批次 ID</th><th>错误信息</th>' +
       '</tr></thead><tbody>';
     list.forEach(function (b) {
@@ -392,6 +392,7 @@
         (b.status === 'ok' ? '成功' : '拒绝') + '</span></td>' +
         '<td>' + esc(b.school || '—') + '</td><td>' + esc(b.room_name || b.room_id || '—') + '</td>' +
         '<td>' + esc(b.teacher_name || '—') + '</td><td class="mono">' + esc(b.exam_id) + '</td>' +
+        '<td>' + esc(b.session_name || b.session_id || '—') + '</td>' +
         '<td>' + b.count + '</td><td>' + b.inserted + '</td><td>' + b.updated + '</td><td>' + b.ignored + '</td>' +
         '<td class="mono">' + esc(b.remote_ip) + '</td><td class="mono break">' + esc(b.batch_id) + '</td>' +
         '<td>' + esc(b.error) + '</td></tr>';
@@ -448,13 +449,13 @@
     $('fQuery').addEventListener('click', function () {
       state.filter.school = $('fSchool').value;
       state.filter.room_id = $('fRoom').value;
-      state.filter.exam_id = $('fExam').value;
+      state.filter.session_id = $('fExam').value;
       state.filter.q = $('fQ').value.trim();
       state.filter.page = 1;
       fetchSubmissions();
     });
     $('fReset').addEventListener('click', function () {
-      state.filter = { school: '', room_id: '', exam_id: '', q: '', page: 1, page_size: 50 };
+      state.filter = { school: '', room_id: '', session_id: '', q: '', page: 1, page_size: 50 };
       loadSubmissionsTab();
     });
     $('fCsv').addEventListener('click', function () { downloadExport('csv'); });
@@ -462,13 +463,13 @@
     $('fSchool').addEventListener('change', function () {
       state.filter.school = $('fSchool').value;
       state.filter.room_id = '';
-      state.filter.exam_id = '';
+      state.filter.session_id = '';
       $('fRoom').innerHTML = roomOptionsHtml();
       refreshExamSelect();
     });
     $('fRoom').addEventListener('change', function () {
       state.filter.room_id = $('fRoom').value;
-      state.filter.exam_id = '';
+      state.filter.session_id = '';
       refreshExamSelect();
     });
     await refreshExamSelect();
@@ -487,10 +488,16 @@
       state.exams = list || [];
     } catch (e) { state.exams = []; }
     var html = '<option value="">全部考试</option>';
+    var seen = {};
     state.exams.forEach(function (e) {
+      var sid = e.session_id || e.exam_id;
+      if (seen[sid]) return;
+      seen[sid] = true;
       var label = e.exam_title ? (e.exam_title + '（' + e.exam_id + '）') : e.exam_id;
+      if (e.session_name) label += ' · ' + e.session_name;
+      else if (sid !== e.exam_id) label += ' · ' + sid;
       if (state.filter.room_id === '' && e.room_id) label = (state.filter.school ? roomName(e) : roomLabel(e)) + ' / ' + label;
-      html += '<option value="' + esc(e.exam_id) + '"' + (state.filter.exam_id === e.exam_id ? ' selected' : '') + '>' +
+      html += '<option value="' + esc(sid) + '"' + (state.filter.session_id === sid ? ' selected' : '') + '>' +
         esc(label) + '（' + e.submission_count + '）</option>';
     });
     sel.innerHTML = html;
@@ -503,7 +510,7 @@
     var params = new URLSearchParams();
     if (state.filter.school) params.set('school', state.filter.school);
     if (state.filter.room_id) params.set('room_id', state.filter.room_id);
-    if (state.filter.exam_id) params.set('exam_id', state.filter.exam_id);
+    if (state.filter.session_id) params.set('session_id', state.filter.session_id);
     if (state.filter.q) params.set('q', state.filter.q);
     params.set('page', state.filter.page);
     params.set('page_size', state.filter.page_size);
@@ -523,12 +530,13 @@
       html = '<div class="empty">暂无记录</div>';
     } else {
       html = '<div class="table-wrap"><table><thead><tr>' +
-        '<th>学校</th><th>机房</th><th>考试</th><th>准考证号</th><th>姓名</th><th>班级</th>' +
+        '<th>学校</th><th>机房</th><th>考试</th><th>场次</th><th>准考证号</th><th>姓名</th><th>班级</th>' +
         '<th>总分</th><th>版本</th><th class="nowrap">提交时间</th><th class="nowrap">最近上报</th><th>操作</th>' +
         '</tr></thead><tbody>';
       state.items.forEach(function (r) {
         html += '<tr><td>' + esc(r.school || '—') + '</td><td>' + esc(r.room_name || r.room_id) + '</td>' +
           '<td>' + esc(r.exam_title || r.exam_id) + '</td>' +
+          '<td>' + esc(r.session_name || r.session_id || '—') + '</td>' +
           '<td class="mono">' + esc(r.exam_no) + '</td>' +
           '<td>' + esc(r.name) + '</td>' +
           '<td>' + esc(r.class_name) + '</td>' +
@@ -559,7 +567,7 @@
     var params = new URLSearchParams();
     if (state.filter.school) params.set('school', state.filter.school);
     if (state.filter.room_id) params.set('room_id', state.filter.room_id);
-    if (state.filter.exam_id) params.set('exam_id', state.filter.exam_id);
+    if (state.filter.session_id) params.set('session_id', state.filter.session_id);
     if (state.filter.q) params.set('q', state.filter.q);
     var url = '/api/admin/export/submissions.' + (kind === 'csv' ? 'csv' : 'json') + '?' + params.toString();
     var a = document.createElement('a');
@@ -587,6 +595,7 @@
       '<div class="kv">' +
       kv('学校', d.school || '—') + kv('机房', d.room_name || d.room_id) + kv('教师', d.teacher_name || '—') +
       kv('考试', (d.exam_title || '') + (d.exam_id ? '（' + d.exam_id + '）' : '')) +
+      kv('场次', (d.session_name || '—') + (d.session_id ? '（' + d.session_id + '）' : '')) +
       kv('准考证号', d.exam_no) + kv('姓名', d.name) + kv('班级', d.class_name || '—') +
       kv('总分', fmtNum(d.total_score)) + kv('版本', d.revision) +
       kv('提交时间', fmtTime(d.submitted_at)) + kv('更新时间', fmtTime(d.updated_at)) +
@@ -800,7 +809,7 @@
       '<div class="hint">' + esc(me.app_name || 'Python技能测试数据中心') + ' v' + esc(me.version || '') +
       '<br>数据上报接口：<span class="mono">POST /api/report</span>（兼容 <span class="mono">/api/v1/report</span>）' +
       '<br>请求头：<span class="mono">Authorization: Bearer &lt;token&gt;</span>，可选 <span class="mono">X-Signature: HMAC-SHA256(token, body)</span>' +
-      '<br>同一 (机房, 考试, 准考证号) 按 revision / updated_at 幂等 upsert。上报数据按学校、机房归类。</div>' +
+      '<br>同一 (机房, 场次, 准考证号) 按 revision / updated_at 幂等 upsert；旧版无场次上报按 (机房, 考试, 准考证号) 兼容。上报数据按学校、机房归类。</div>' +
       '</div>';
 
     $('copyReportUrl').addEventListener('click', function () { copyText(reportUrl); });

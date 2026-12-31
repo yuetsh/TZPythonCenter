@@ -110,6 +110,8 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时�
   "school": "台州市第一职业技术学校",
   "room_name": "1号机房",
   "teacher_name": "张老师",
+  "session_id": "s_xxx",
+  "session_name": "上午场",
   "exam_id": "e_xxx",
   "batch_id": "uuid",
   "records": [
@@ -120,6 +122,8 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时�
       "name": "张三",
       "class_name": "计算机1班",
       "room_id": "room-1",
+      "session_id": "s_xxx",
+      "session_name": "上午场",
       "exam_id": "e_xxx",
       "exam_title": "第一次模拟测试",
       "submitted_at": "2026-12-30T02:00:00Z",
@@ -148,7 +152,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时�
 
 ### 去重 / upsert 规则
 
-- 唯一键：`(room_id, exam_id, exam_no)`
+- 唯一键：`(room_id, session_id, exam_no)`；旧版教师机未传 `session_id` 时回退为 `exam_id`（兼容旧数据与旧上报）
 - 已存在时先比较 `revision`，较大者覆盖；`revision` 相同则比较 `updated_at`（按 RFC3339 时间），较新者覆盖
 - 相同或更旧的记录计入 `ignored`，仍返回成功
 - 教师机重试同一批次是安全的
@@ -179,7 +183,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 ## 管理台功能
 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次
-- **成绩查询**：按机房、考试、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列）或 JSON（`records` 结构与上报一致）
+- **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
 - **学校与机房**：查看由免码上报自动登记的学校机房，可手动添加/编辑/删除
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
@@ -195,7 +199,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 
 主要表：
 
-- `submissions`：汇总的学生提交（唯一键 `room_id, exam_id, exam_no`）
+- `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
 - `report_batches`：上报批次日志（成功/拒绝）
 - `report_tokens`：上报令牌
 - `admins` / `sessions`：管理员与会话

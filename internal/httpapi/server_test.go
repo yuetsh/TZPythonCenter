@@ -534,3 +534,80 @@ func TestPublicDirectory(t *testing.T) {
 		t.Fatalf("rooms = %+v", out.Data.Rooms)
 	}
 }
+
+func TestReportSessionDistinctAndFilter(t *testing.T) {
+	env := setup(t)
+	tok, err := env.svc.CreateToken("测试学校", "1号机房", "1号机房", "room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recA := sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35)
+	recA.SessionID = "sess-a"
+	recA.SessionName = "上午场"
+	bodyA, _ := json.Marshal(model.ReportBatch{
+		RoomID: "room-1", SessionID: "sess-a", SessionName: "上午场", ExamID: "e_001", BatchID: "batch-a",
+		Records: []model.ReportRecord{recA},
+	})
+	if st, out := env.postReport(bodyA, tok.Token, sign(tok.Token, bodyA), "room-1"); st != http.StatusOK {
+		t.Fatalf("ingest session A status = %d %v", st, out)
+	}
+	recB := sampleRecord("S001", 1, "2026-12-30T03:05:00Z", 42)
+	recB.SessionID = "sess-b"
+	recB.SessionName = "下午场"
+	bodyB, _ := json.Marshal(model.ReportBatch{
+		RoomID: "room-1", SessionID: "sess-b", SessionName: "下午场", ExamID: "e_001", BatchID: "batch-b",
+		Records: []model.ReportRecord{recB},
+	})
+	if st, out := env.postReport(bodyB, tok.Token, sign(tok.Token, bodyB), "room-1"); st != http.StatusOK {
+		t.Fatalf("ingest session B status = %d %v", st, out)
+	}
+	// 同场次再次上报更高 revision 才更新
+	recB2 := recB
+	recB2.Revision = 2
+	recB2.TotalScore = 50
+	bodyB2, _ := json.Marshal(model.ReportBatch{
+		RoomID: "room-1", SessionID: "sess-b", SessionName: "下午场", ExamID: "e_001", BatchID: "batch-b2",
+		Records: []model.ReportRecord{recB2},
+	})
+	_, out := env.postReport(bodyB2, tok.Token, sign(tok.Token, bodyB2), "room-1")
+	if int(out["data"].(map[string]any)["updated"].(float64)) != 1 {
+		t.Fatalf("update session B unexpected: %v", out)
+	}
+
+	env.login()
+	_, out = env.adminJSON("GET", "/api/admin/submissions?room_id=room-1&exam_id=e_001", nil)
+	d := out["data"].(map[string]any)
+	if int(d["total"].(float64)) != 2 {
+		t.Fatalf("same exam two sessions total = %v", d["total"])
+	}
+	_, out = env.adminJSON("GET", "/api/admin/submissions?session_id=sess-b", nil)
+	d = out["data"].(map[string]any)
+	if int(d["total"].(float64)) != 1 {
+		t.Fatalf("filter session_b total = %v", d["total"])
+	}
+	got := d["items"].([]any)[0].(map[string]any)
+	if got["session_id"] != "sess-b" || got["session_name"] != "下午场" || got["total_score"].(float64) != 50 {
+		t.Fatalf("session b record unexpected: %v", got)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/exams?room_id=room-1", nil)
+	exams := out["data"].([]any)
+	if len(exams) != 2 {
+		t.Fatalf("exams should split by session: %v", exams)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/export/submissions.json?session_id=sess-a", nil)
+	recs := out["records"].([]any)
+	if len(recs) != 1 || recs[0].(map[string]any)["session_id"] != "sess-a" || recs[0].(map[string]any)["session_name"] != "上午场" {
+		t.Fatalf("export session unexpected: %v", out)
+	}
+	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
+	found := false
+	for _, b := range out["data"].([]any) {
+		bm := b.(map[string]any)
+		if bm["batch_id"] == "batch-a" && bm["session_id"] == "sess-a" && bm["session_name"] == "上午场" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("batch session not recorded: %v", out["data"])
+	}
+}

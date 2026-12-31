@@ -17,15 +17,38 @@
       "ip": "192.168.1.20",
       "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/109.0.0.0 Safari/537.36",
       "answers": {
-        "q1": {"choice": "B"},
-        "q5": {"code": "print(int(input()) * 2)\n"}
+        "q1": {
+          "choice": "B"
+        },
+        "q5": {
+          "code": "print(int(input()) * 2)\n"
+        }
       },
       "scores": [
-        {"question_id": "q1", "qtype": "single", "max_score": 5, "score": 5, "source": "objective"},
-        {"question_id": "q5", "qtype": "program", "max_score": 30, "score": 25, "source": "human",
-         "run_status": "success", "stdout": "42\n", "stderr": "", "comment": "基本正确"}
+        {
+          "question_id": "q1",
+          "qtype": "single",
+          "max_score": 5,
+          "score": 5,
+          "source": "objective"
+        },
+        {
+          "question_id": "q5",
+          "qtype": "program",
+          "max_score": 30,
+          "score": 25,
+          "source": "human",
+          "run_status": "success",
+          "stdout": "42\n",
+          "stderr": "",
+          "comment": "基本正确"
+        }
       ],
-      "total_score": 30
+      "total_score": 30,
+      "session_id": "s_demo_001",
+      "session_name": "上午场"
     }
-  ]
+  ],
+  "session_id": "s_demo_001",
+  "session_name": "上午场"
 }

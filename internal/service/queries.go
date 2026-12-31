@@ -24,6 +24,8 @@ type ExamInfo struct {
 	RoomName      string `json:"room_name"`
 	ExamID        string `json:"exam_id"`
 	ExamTitle     string `json:"exam_title"`
+	SessionID     string `json:"session_id"`
+	SessionName   string `json:"session_name"`
 	SubmissionCnt int    `json:"submission_count"`
 	LastReceived  string `json:"last_received_at"`
 }
@@ -36,6 +38,8 @@ type SubmissionSummary struct {
 	TeacherName     string   `json:"teacher_name"`
 	ExamID          string   `json:"exam_id"`
 	ExamTitle       string   `json:"exam_title"`
+	SessionID       string   `json:"session_id"`
+	SessionName     string   `json:"session_name"`
 	ExamNo          string   `json:"exam_no"`
 	Name            string   `json:"name"`
 	ClassName       string   `json:"class_name"`
@@ -58,12 +62,13 @@ type SubmissionDetail struct {
 }
 
 type SubmissionFilter struct {
-	School   string
-	RoomID   string
-	ExamID   string
-	Q        string
-	Page     int
-	PageSize int
+	School    string
+	RoomID    string
+	ExamID    string
+	SessionID string
+	Q         string
+	Page      int
+	PageSize  int
 }
 
 type Info struct {
@@ -86,7 +91,7 @@ func (s *Service) Info(appName string) (Info, error) {
 		return n
 	}
 	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT room_id) FROM submissions`).Scan(&info.Rooms)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT room_id, exam_id FROM submissions)`).Scan(&info.Exams)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT room_id, exam_id, session_id FROM submissions)`).Scan(&info.Exams)
 	info.Submissions = count(`SELECT COUNT(*) FROM submissions`)
 	info.Batches = count(`SELECT COUNT(*) FROM report_batches`)
 	info.Tokens = count(`SELECT COUNT(*) FROM report_tokens`)
@@ -100,7 +105,7 @@ func (s *Service) Info(appName string) (Info, error) {
 }
 
 func (s *Service) ListRooms() ([]RoomInfo, error) {
-	rows, err := s.db.Query(`SELECT room_id, COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), COUNT(*), COUNT(DISTINCT exam_id), MAX(last_received_at)
+	rows, err := s.db.Query(`SELECT room_id, COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), COUNT(*), COUNT(DISTINCT session_id), MAX(last_received_at)
 		FROM submissions GROUP BY room_id ORDER BY COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), room_id`)
 	if err != nil {
 		return nil, err
@@ -166,7 +171,8 @@ func (s *Service) Directory() (Directory, error) {
 }
 
 func (s *Service) ListExams(school, roomID string) ([]ExamInfo, error) {
-	q := `SELECT room_id, COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), exam_id, COALESCE(MAX(exam_title),''), COUNT(*), MAX(last_received_at)
+	q := `SELECT room_id, COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), exam_id, COALESCE(MAX(exam_title),''),
+		session_id, COALESCE(MAX(session_name),''), COUNT(*), MAX(last_received_at)
 		FROM submissions`
 	var conds []string
 	var args []any
@@ -181,7 +187,7 @@ func (s *Service) ListExams(school, roomID string) ([]ExamInfo, error) {
 	if len(conds) > 0 {
 		q += ` WHERE ` + strings.Join(conds, ` AND `)
 	}
-	q += ` GROUP BY room_id, exam_id ORDER BY COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), room_id, exam_id`
+	q += ` GROUP BY room_id, exam_id, session_id ORDER BY COALESCE(MAX(school),''), COALESCE(MAX(room_name),''), room_id, exam_id, session_id`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -190,7 +196,7 @@ func (s *Service) ListExams(school, roomID string) ([]ExamInfo, error) {
 	out := make([]ExamInfo, 0)
 	for rows.Next() {
 		var e ExamInfo
-		if err := rows.Scan(&e.RoomID, &e.School, &e.RoomName, &e.ExamID, &e.ExamTitle, &e.SubmissionCnt, &e.LastReceived); err != nil {
+		if err := rows.Scan(&e.RoomID, &e.School, &e.RoomName, &e.ExamID, &e.ExamTitle, &e.SessionID, &e.SessionName, &e.SubmissionCnt, &e.LastReceived); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -202,6 +208,7 @@ func normalizeFilter(f SubmissionFilter) SubmissionFilter {
 	f.School = strings.TrimSpace(f.School)
 	f.RoomID = strings.TrimSpace(f.RoomID)
 	f.ExamID = strings.TrimSpace(f.ExamID)
+	f.SessionID = strings.TrimSpace(f.SessionID)
 	f.Q = strings.TrimSpace(f.Q)
 	if f.Page < 1 {
 		f.Page = 1
@@ -230,10 +237,14 @@ func (s *Service) buildSubmissionWhere(f SubmissionFilter) (string, []any) {
 		conds = append(conds, `exam_id=?`)
 		args = append(args, f.ExamID)
 	}
+	if f.SessionID != "" {
+		conds = append(conds, `session_id=?`)
+		args = append(args, f.SessionID)
+	}
 	if f.Q != "" {
 		like := "%" + f.Q + "%"
-		conds = append(conds, `(exam_no LIKE ? OR name LIKE ? OR class_name LIKE ?)`)
-		args = append(args, like, like, like)
+		conds = append(conds, `(exam_no LIKE ? OR name LIKE ? OR class_name LIKE ? OR session_name LIKE ?)`)
+		args = append(args, like, like, like, like)
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -248,9 +259,9 @@ func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int,
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, session_id, session_name, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id
-		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, exam_no LIMIT ? OFFSET ?`
+		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, session_id, exam_no LIMIT ? OFFSET ?`
 	args = append(args, f.PageSize, (f.Page-1)*f.PageSize)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
@@ -261,7 +272,7 @@ func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int,
 	for rows.Next() {
 		var r SubmissionSummary
 		var total sql.NullFloat64
-		if err := rows.Scan(&r.ID, &r.RoomID, &r.School, &r.RoomName, &r.TeacherName, &r.ExamID, &r.ExamTitle, &r.ExamNo, &r.Name, &r.ClassName,
+		if err := rows.Scan(&r.ID, &r.RoomID, &r.School, &r.RoomName, &r.TeacherName, &r.ExamID, &r.ExamTitle, &r.SessionID, &r.SessionName, &r.ExamNo, &r.Name, &r.ClassName,
 			&total, &r.Revision, &r.SubmittedAt, &r.UpdatedAt, &r.FirstReceivedAt, &r.LastReceivedAt, &r.LastBatchID); err != nil {
 			return nil, 0, err
 		}
@@ -278,11 +289,11 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 	var d SubmissionDetail
 	var total sql.NullFloat64
 	var answersJSON, scoresJSON string
-	err := s.db.QueryRow(`SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	err := s.db.QueryRow(`SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, session_id, session_name, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
 		client_uuid, ip, ua, answers_json, scores_json
 		FROM submissions WHERE id=?`, id).Scan(
-		&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+		&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.SessionID, &d.SessionName, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
 		&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
 		&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON)
 	if err == sql.ErrNoRows {
@@ -306,10 +317,10 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 func (s *Service) loadExportRows(f SubmissionFilter) ([]SubmissionDetail, error) {
 	f = normalizeFilter(f)
 	where, args := s.buildSubmissionWhere(f)
-	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, exam_no, name, class_name, total_score, revision,
+	q := `SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, session_id, session_name, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
 		client_uuid, ip, ua, answers_json, scores_json
-		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, exam_no`
+		FROM submissions` + where + ` ORDER BY school, room_name, room_id, exam_id, session_id, exam_no`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -320,7 +331,7 @@ func (s *Service) loadExportRows(f SubmissionFilter) ([]SubmissionDetail, error)
 		var d SubmissionDetail
 		var total sql.NullFloat64
 		var answersJSON, scoresJSON string
-		if err := rows.Scan(&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
+		if err := rows.Scan(&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.SessionID, &d.SessionName, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
 			&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
 			&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON); err != nil {
 			return nil, err
