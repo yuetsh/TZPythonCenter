@@ -1,13 +1,13 @@
 # ---------- 前端构建阶段 ----------
-FROM node:20-alpine AS web
+FROM oven/bun:1-alpine AS web
 
 WORKDIR /web
 
 COPY web/package.json web/package-lock.json ./
-RUN npm ci
+RUN bun install
 
 COPY web/ ./
-RUN npm run build
+RUN bun run build
 
 # ---------- 后端构建阶段 ----------
 # 服务器只跑在 Linux 容器里，无需为 Win7 兼容而锁定 Go 1.20.14

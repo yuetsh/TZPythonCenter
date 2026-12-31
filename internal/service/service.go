@@ -121,6 +121,9 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if res.Schools, err = deleteCount(tx, `DELETE FROM schools`); err != nil {
 		return ClearResult{}, err
 	}
+	if _, err := tx.Exec(`DELETE FROM paper_images`); err != nil {
+		return ClearResult{}, err
+	}
 	if res.Papers, err = deleteCount(tx, `DELETE FROM papers`); err != nil {
 		return ClearResult{}, err
 	}

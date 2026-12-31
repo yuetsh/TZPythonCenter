@@ -199,7 +199,7 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 {"code":0,"message":"ok","data":{"papers":[{"id":"<id>","title":"模拟卷（一）","filename":"模拟卷（一）.zip","size":123456,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}/download`、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。
+管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}`（结构化试卷详情，用于预览/编辑）、`POST /api/admin/papers/save`（新建/保存试卷 JSON）、`POST /api/admin/uploads`（富文本题干图片上传，返回 data URI）、`GET /api/admin/papers/{id}/images/{name}`、`GET /api/admin/papers/{id}/download`、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。管理台支持直接新建、预览、编辑试卷（含题干图片）；保存后自动生成教师机可导入的文件（无图片为 `.json`，有图片为含 `images/` 的 `.zip`）。
 
 ### 公开名单库接口
 
@@ -224,7 +224,7 @@ GET /api/rosters/{id}/download         # 下载名单原始文件（.csv / .json
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、评语、AI 模型；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
 - **学校与机房**：先添加学校，再选择学校添加机房（免码上报也会自动登记学校与机房）；学校可编辑/删除（下有机房或已有上报数据时不能删除），机房可编辑/删除
-- **试卷库**：上传/下载/删除共享试卷（`.json` / `.zip`，含图片），供教师机拉取导入
+- **试卷库**：新建 / 上传 / 预览 / 编辑 / 下载 / 删除共享试卷（支持单选、多选、判断、代码填空、程序题，富文本题干与图片，代码编辑器），与教师机试卷编辑体验一致，供教师机拉取导入
 - **学生名单库 / 教师名单库**：上传/下载/删除共享学生名单与教师名单（`.csv` / `.json`），供教师机拉取导入
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 

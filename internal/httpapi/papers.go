@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"tzpythoncenter/internal/service"
 )
 
 // ---------- 公开试卷库接口（供教师机拉取） ----------
@@ -21,12 +23,15 @@ func (s *Server) publicPapers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicPaperDownload(w http.ResponseWriter, r *http.Request) {
-	p, data, err := s.svc.GetPaper(chi.URLParam(r, "id"))
+	p, data, filename, err := s.svc.GetPaperFile(chi.URLParam(r, "id"))
 	if err != nil {
 		s.respondErr(w, err)
 		return
 	}
-	name := p.Filename
+	name := filename
+	if name == "" {
+		name = p.Filename
+	}
 	if name == "" {
 		name = p.Title
 	}
@@ -78,6 +83,71 @@ func (s *Server) adminUploadPaper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, p)
+}
+
+func (s *Server) adminGetPaperDoc(w http.ResponseWriter, r *http.Request) {
+	doc, err := s.svc.GetPaperDoc(chi.URLParam(r, "id"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, doc)
+}
+
+func (s *Server) adminSavePaperDoc(w http.ResponseWriter, r *http.Request) {
+	var in service.PaperDocInput
+	if err := readJSON(r, 64<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	doc, err := s.svc.SavePaperDoc(in)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, doc)
+}
+
+func (s *Server) adminPaperImage(w http.ResponseWriter, r *http.Request) {
+	mimeType, data, err := s.svc.GetPaperImage(chi.URLParam(r, "id"), chi.URLParam(r, "name"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(data)
+}
+
+// adminUploadPaperImage 供富文本编辑器上传题干图片：校验后返回 data URI，保存试卷时转存为试卷图片。
+func (s *Server) adminUploadPaperImage(w http.ResponseWriter, r *http.Request) {
+	const maxImg = 5 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxImg+1<<20)
+	if err := r.ParseMultipartForm(maxImg + 1<<20); err != nil {
+		fail(w, http.StatusBadRequest, 40001, "图片过大（最大 5 MB）或格式错误")
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "请选择图片文件")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxImg+1))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "读取图片失败")
+		return
+	}
+	if len(data) > maxImg {
+		fail(w, http.StatusBadRequest, 40001, "图片不能超过 5 MB")
+		return
+	}
+	url, err := s.svc.UploadPaperImage(data)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, map[string]string{"url": url})
 }
 
 func (s *Server) adminDeletePaper(w http.ResponseWriter, r *http.Request) {

@@ -1,53 +1,75 @@
 <template>
   <div>
-    <n-alert v-if="error" type="error" :bordered="false" style="margin-bottom: 14px">{{ error }}</n-alert>
+    <PaperEditor v-if="editorOpen" :paper-id="editingId" @saved="onSaved" @cancel="editorOpen = false" />
 
-    <div class="panel">
-      <h3>上传试卷</h3>
-      <div class="form-hint" style="margin-bottom: 12px">
-        上传 <b>.json</b> 或 <b>.zip</b> 试卷文件（zip 内含 1 个 JSON 与图片，单个文件 ≤ 60 MB）。上传后，教师机可在管理台「试卷与考试 → 从数据中心拉取」中直接拉取并导入本机试卷列表。
-      </div>
-      <div class="row">
-        <n-button type="primary" :loading="uploading" :disabled="uploading" @click="triggerUpload">
-          {{ uploading ? '上传中…' : '上传试卷' }}
-        </n-button>
-        <span class="muted">{{ uploadHint }}</span>
-        <input ref="fileInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onFileChange" />
-      </div>
-    </div>
+    <template v-else>
+      <n-alert v-if="error" type="error" :bordered="false" style="margin-bottom: 14px">{{ error }}</n-alert>
 
-    <div class="panel">
-      <div class="panel-title-row">
-        <h3>试卷列表</h3>
-        <n-button size="small" @click="load">刷新</n-button>
+      <div class="panel">
+        <div class="panel-title-row">
+          <h3>试卷库</h3>
+          <div class="actions">
+            <n-button size="small" @click="load">刷新</n-button>
+            <n-button size="small" :loading="uploading" :disabled="uploading" @click="triggerUpload">
+              {{ uploading ? '上传中…' : '上传试卷' }}
+            </n-button>
+            <n-button size="small" type="primary" @click="openCreate">新建试卷</n-button>
+            <input ref="fileInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onFileChange" />
+          </div>
+        </div>
+        <div class="form-hint" style="margin-bottom: 12px">
+          可直接新建/编辑试卷，也可上传 <b>.json</b> 或 <b>.zip</b> 试卷文件（zip 内含 1 个 JSON 与图片，单个文件 ≤ 60 MB）。试卷库中的试卷可供教师机在「试卷与考试 → 从数据中心拉取」中直接拉取并导入本机试卷列表。
+          <span v-if="uploadHint">当前文件：{{ uploadHint }}</span>
+        </div>
+
+        <div v-if="loading" class="empty">加载中…</div>
+        <div v-else-if="papers.length === 0" class="empty">试卷库为空，点击右上角“新建试卷”或“上传试卷”添加</div>
+        <div v-else class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>标题</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in papers" :key="p.id">
+                <td>
+                  <strong>{{ p.title }}</strong>
+                  <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
+                </td>
+                <td class="nowrap">{{ p.duration_min || 60 }} 分钟</td>
+                <td>{{ p.question_count ?? '-' }}</td>
+                <td>{{ p.total_score ?? '-' }}</td>
+                <td class="break">{{ p.filename }}</td>
+                <td class="nowrap">{{ fmtSize(p.size) }}</td>
+                <td class="nowrap">{{ fmtDateTime(p.updated_at) }}</td>
+                <td class="nowrap">
+                  <div class="actions">
+                    <n-button size="small" @click="openPreview(p)">预览</n-button>
+                    <n-button size="small" type="primary" @click="openEdit(p)">编辑</n-button>
+                    <n-button size="small" tag="a" :href="`/api/admin/papers/${encodeURIComponent(p.id)}/download`">下载</n-button>
+                    <n-button size="small" type="error" secondary @click="remove(p)">删除</n-button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-      <div v-if="loading" class="empty">加载中…</div>
-      <div v-else-if="papers.length === 0" class="empty">试卷库为空，点击上方“上传试卷”添加</div>
-      <div v-else class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>标题</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in papers" :key="p.id">
-              <td>
-                <strong>{{ p.title }}</strong>
-                <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
-              </td>
-              <td class="break">{{ p.filename }}</td>
-              <td class="nowrap">{{ fmtSize(p.size) }}</td>
-              <td class="nowrap">{{ fmtDateTime(p.updated_at) }}</td>
-              <td class="nowrap">
-                <div class="actions">
-                  <n-button size="small" tag="a" :href="`/api/admin/papers/${encodeURIComponent(p.id)}/download`">下载</n-button>
-                  <n-button size="small" type="error" secondary @click="remove(p)">删除</n-button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+
+      <n-modal v-model:show="showPreview" preset="card" :title="'试卷预览' + (previewDoc ? ' · ' + previewDoc.title : '')" style="max-width: 940px; width: calc(100% - 32px)">
+        <div v-if="previewLoading" class="empty">加载中…</div>
+        <div v-else-if="previewDoc" class="preview-scroll">
+          <PaperPreview :paper="previewDoc" />
+        </div>
+        <template #footer>
+          <div style="display: flex; justify-content: flex-end; gap: 10px">
+            <n-button v-if="previewDoc" type="primary" @click="editFromPreview">编辑此试卷</n-button>
+            <n-button @click="showPreview = false">关闭</n-button>
+          </div>
+        </template>
+      </n-modal>
+    </template>
   </div>
 </template>
 
@@ -55,6 +77,8 @@
 import { ref, onMounted } from 'vue'
 import { adminApi, fmtDateTime, fmtSize } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
+import PaperEditor from './PaperEditor.vue'
+import PaperPreview from './PaperPreview.vue'
 
 const fb = useFeedback()
 
@@ -64,6 +88,13 @@ const uploading = ref(false)
 const uploadHint = ref('')
 const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+
+const editorOpen = ref(false)
+const editingId = ref('')
+
+const showPreview = ref(false)
+const previewLoading = ref(false)
+const previewDoc = ref<any>(null)
 
 async function load() {
   loading.value = true
@@ -91,8 +122,8 @@ async function onFileChange(ev: Event) {
   try {
     const fd = new FormData()
     fd.append('file', f, f.name)
-    await adminApi('POST', '/api/admin/papers', fd)
-    fb.ok('试卷已上传：' + f.name)
+    const p = await adminApi<any>('POST', '/api/admin/papers', fd)
+    fb.ok(`试卷已上传：「${p.title}」，共 ${p.question_count} 题，总分 ${p.total_score} 分`)
     uploadHint.value = ''
     await load()
   } catch (e: any) {
@@ -100,6 +131,47 @@ async function onFileChange(ev: Event) {
   } finally {
     uploading.value = false
   }
+}
+
+function openCreate() {
+  editingId.value = ''
+  editorOpen.value = true
+  window.scrollTo(0, 0)
+}
+
+function openEdit(p: any) {
+  editingId.value = p.id
+  editorOpen.value = true
+  window.scrollTo(0, 0)
+}
+
+async function onSaved(doc: any) {
+  editorOpen.value = false
+  await load()
+  fb.ok(`试卷已保存：「${doc.title}」，共 ${doc.question_count} 题，总分 ${doc.total_score} 分`)
+}
+
+async function openPreview(p: any) {
+  previewDoc.value = null
+  showPreview.value = true
+  previewLoading.value = true
+  try {
+    previewDoc.value = await adminApi<any>('GET', `/api/admin/papers/${encodeURIComponent(p.id)}`)
+  } catch (e: any) {
+    showPreview.value = false
+    fb.error(e.message || '加载试卷失败')
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function editFromPreview() {
+  if (!previewDoc.value) return
+  const id = previewDoc.value.id
+  showPreview.value = false
+  editingId.value = id
+  editorOpen.value = true
+  window.scrollTo(0, 0)
 }
 
 async function remove(p: any) {
@@ -115,3 +187,7 @@ async function remove(p: any) {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.preview-scroll { max-height: 68vh; overflow-y: auto; padding-right: 4px; }
+</style>

@@ -116,7 +116,7 @@ func TestPaperLibrary(t *testing.T) {
 	}
 	found := false
 	for _, p := range listOut.Data.Papers {
-		if p.ID == paperID && p.Title == "数据中心模拟卷" && p.Size == int64(len(paperJSON)) {
+		if p.ID == paperID && p.Title == "数据中心模拟卷" && p.Size > 0 {
 			found = true
 		}
 	}
@@ -124,15 +124,31 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatalf("uploaded paper not in public list: %+v", listOut.Data.Papers)
 	}
 
-	// 公开下载返回原始内容
+	// 公开下载返回规范化后的试卷 JSON
 	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.Equal(got, paperJSON) {
+	if resp.StatusCode != 200 {
 		t.Fatalf("download status=%d body=%q", resp.StatusCode, got)
+	}
+	var downloaded struct {
+		Title       string `json:"title"`
+		DurationMin int    `json:"duration_min"`
+		Paper       struct {
+			Questions []struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+			} `json:"questions"`
+		} `json:"paper"`
+	}
+	if err := json.Unmarshal(got, &downloaded); err != nil {
+		t.Fatalf("download body not json: %v %q", err, got)
+	}
+	if downloaded.Title != "数据中心模拟卷" || downloaded.DurationMin != 45 || len(downloaded.Paper.Questions) != 1 || downloaded.Paper.Questions[0].ID != "q1" {
+		t.Fatalf("download content unexpected: %+v", downloaded)
 	}
 	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
@@ -155,5 +171,136 @@ func TestPaperLibrary(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("download after delete status=%d, want 404", resp.StatusCode)
+	}
+}
+
+func TestPaperDocCRUDAndImages(t *testing.T) {
+	env := setup(t)
+	env.login()
+
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw5k5QAAAABJRU5ErkJggg=="
+	dataURI := "data:image/png;base64," + pngB64
+
+	// 新建试卷（含题干图片）
+	st, out := env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title":            "新建带图试卷",
+		"duration_min":     30,
+		"multiple_partial": false,
+		"questions": []map[string]any{
+			{
+				"id": "q1", "type": "single", "score": 5,
+				"stem":    `<p><img src="` + dataURI + `"></p>`,
+				"options": []map[string]string{{"key": "A", "text": "甲"}, {"key": "B", "text": "乙"}},
+				"answer":  []string{"A"},
+			},
+			{"id": "q2", "type": "judge", "score": 5, "stem": "<p>判断题</p>", "answer": true},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("save paper status=%d out=%v", st, out)
+	}
+	doc, _ := out["data"].(map[string]any)
+	paperID, _ := doc["id"].(string)
+	if paperID == "" || doc["title"] != "新建带图试卷" || doc["question_count"] != float64(2) || doc["total_score"] != float64(10) {
+		t.Fatalf("save paper unexpected: %v", doc)
+	}
+	qs, _ := doc["questions"].([]any)
+	stem := qs[0].(map[string]any)["stem"].(string)
+	imgPrefix := "/api/admin/papers/" + paperID + "/images/"
+	if !strings.Contains(stem, imgPrefix) {
+		t.Fatalf("stem image not rewritten: %q", stem)
+	}
+	imgName := stem[strings.Index(stem, imgPrefix)+len(imgPrefix):]
+	if i := strings.IndexAny(imgName, `"'`); i >= 0 {
+		imgName = imgName[:i]
+	}
+
+	// 管理端获取试卷详情
+	st, out = env.adminJSON("GET", "/api/admin/papers/"+paperID, nil)
+	if st != http.StatusOK {
+		t.Fatalf("get paper doc status=%d out=%v", st, out)
+	}
+	if got, _ := out["data"].(map[string]any); got["title"] != "新建带图试卷" {
+		t.Fatalf("get paper doc unexpected: %v", got)
+	}
+
+	// 读取题干图片
+	resp, err := env.client.Get(env.srv.URL + imgPrefix + imgName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgData, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(imgData) == 0 {
+		t.Fatalf("get paper image status=%d len=%d", resp.StatusCode, len(imgData))
+	}
+
+	// 公开下载为包含图片的 zip
+	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipData, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasSuffix(resp.Header.Get("Content-Disposition"), ".zip\"") && !strings.Contains(resp.Header.Get("Content-Disposition"), ".zip") {
+		t.Fatalf("download zip status=%d cd=%q", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil {
+		t.Fatalf("download not zip: %v", err)
+	}
+	foundJSON, foundImg := false, false
+	for _, f := range zr.File {
+		if f.Name == "paper.json" {
+			foundJSON = true
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			if !strings.Contains(string(b), "images/"+imgName) || strings.Contains(string(b), imgPrefix) {
+				t.Fatalf("zip paper.json image ref unexpected: %s", b)
+			}
+		}
+		if f.Name == "images/"+imgName {
+			foundImg = true
+		}
+	}
+	if !foundJSON || !foundImg {
+		t.Fatalf("zip entries missing: json=%v img=%v", foundJSON, foundImg)
+	}
+
+	// 编辑试卷：改名并移除图片
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"id":           paperID,
+		"title":        "修改后的试卷",
+		"duration_min": 45,
+		"questions": []map[string]any{
+			{"id": "q1", "type": "judge", "score": 8, "stem": "<p>已修改</p>", "answer": false},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("update paper status=%d out=%v", st, out)
+	}
+	doc, _ = out["data"].(map[string]any)
+	if doc["title"] != "修改后的试卷" || doc["question_count"] != float64(1) || doc["total_score"] != float64(8) {
+		t.Fatalf("update paper unexpected: %v", doc)
+	}
+	// 旧图片已清理
+	resp, err = env.client.Get(env.srv.URL + imgPrefix + imgName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("old image status=%d, want 404", resp.StatusCode)
+	}
+	// 下载为 JSON
+	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonData, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !json.Valid(jsonData) || !strings.Contains(string(jsonData), "修改后的试卷") {
+		t.Fatalf("download updated json status=%d body=%s", resp.StatusCode, jsonData)
 	}
 }
