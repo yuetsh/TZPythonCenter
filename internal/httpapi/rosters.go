@@ -9,12 +9,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// ---------- 公开学生名单库接口（供教师机拉取） ----------
+// ---------- 公开名单库接口（供教师机拉取） ----------
 
 func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRosters()
+	list, err := s.svc.ListRosters(r.URL.Query().Get("kind"))
 	if err != nil {
-		s.internalError(w, err)
+		s.respondErr(w, err)
 		return
 	}
 	ok(w, map[string]any{"rosters": list})
@@ -39,12 +39,12 @@ func (s *Server) publicRosterDownload(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// ---------- 管理端学生名单库接口 ----------
+// ---------- 管理端名单库接口 ----------
 
 func (s *Server) adminListRosters(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRosters()
+	list, err := s.svc.ListRosters(r.URL.Query().Get("kind"))
 	if err != nil {
-		s.internalError(w, err)
+		s.respondErr(w, err)
 		return
 	}
 	ok(w, list)
@@ -59,7 +59,7 @@ func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
 	}
 	file, hdr, err := r.FormFile("file")
 	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "请选择要上传的学生名单文件")
+		fail(w, http.StatusBadRequest, 40001, "请选择要上传的名单文件")
 		return
 	}
 	defer file.Close()
@@ -72,7 +72,7 @@ func (s *Server) adminUploadRoster(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, "名单文件不能超过 10 MB")
 		return
 	}
-	roster, err := s.svc.CreateRoster(hdr.Filename, data)
+	roster, err := s.svc.CreateRoster(r.FormValue("kind"), hdr.Filename, data)
 	if err != nil {
 		s.respondErr(w, err)
 		return

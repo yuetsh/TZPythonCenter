@@ -11,9 +11,18 @@ import (
 )
 
 func (e *testEnv) uploadRoster(filename string, data []byte) (int, map[string]any) {
+	return e.uploadRosterKind("", filename, data)
+}
+
+func (e *testEnv) uploadRosterKind(kind, filename string, data []byte) (int, map[string]any) {
 	e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
+	if kind != "" {
+		if err := mw.WriteField("kind", kind); err != nil {
+			e.t.Fatal(err)
+		}
+	}
 	fw, err := mw.CreateFormFile("file", filename)
 	if err != nil {
 		e.t.Fatal(err)
@@ -60,6 +69,18 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("upload json status=%d out=%v", st, out)
 	}
 
+	// 教师名单（班级为教师）
+	teacherData := []byte("学校,班级,姓名,准考证号\n椒江二职,教师,王老师,T001\n")
+	st, out = env.uploadRosterKind("teacher", "任课教师名单.csv", teacherData)
+	if st != http.StatusOK {
+		t.Fatalf("upload teacher roster status=%d out=%v", st, out)
+	}
+	teacherRoster, _ := out["data"].(map[string]any)
+	teacherID, _ := teacherRoster["id"].(string)
+	if teacherRoster["kind"] != "teacher" {
+		t.Fatalf("teacher roster kind unexpected: %v", teacherRoster)
+	}
+
 	// 非法文件被拒绝
 	if st, _ := env.uploadRoster("bad.txt", []byte("x")); st != http.StatusBadRequest {
 		t.Fatalf("invalid upload status=%d, want 400", st)
@@ -67,8 +88,11 @@ func TestRosterLibrary(t *testing.T) {
 	if st, _ := env.uploadRoster("bad.json", []byte(`{}`)); st != http.StatusBadRequest {
 		t.Fatalf("invalid json roster status=%d, want 400", st)
 	}
+	if st, _ := env.uploadRosterKind("other", "x.csv", []byte("a,b\n1,2\n")); st != http.StatusBadRequest {
+		t.Fatalf("invalid kind status=%d, want 400", st)
+	}
 
-	// 公开列表
+	// 公开列表（全部）
 	resp, err := http.Get(env.srv.URL + "/api/rosters")
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +102,7 @@ func TestRosterLibrary(t *testing.T) {
 		Data struct {
 			Rosters []struct {
 				ID       string `json:"id"`
+				Kind     string `json:"kind"`
 				Title    string `json:"title"`
 				Filename string `json:"filename"`
 				Size     int64  `json:"size"`
@@ -86,17 +111,37 @@ func TestRosterLibrary(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&listOut)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || listOut.Code != 0 || len(listOut.Data.Rosters) != 2 {
+	if resp.StatusCode != 200 || listOut.Code != 0 || len(listOut.Data.Rosters) != 3 {
 		t.Fatalf("public rosters unexpected: status=%d out=%+v", resp.StatusCode, listOut)
 	}
 	found := false
 	for _, r := range listOut.Data.Rosters {
-		if r.ID == rosterID && r.Title == "全校学生名单" && r.Size == int64(len(csvData)) {
+		if r.ID == rosterID && r.Kind == "student" && r.Title == "全校学生名单" && r.Size == int64(len(csvData)) {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatalf("uploaded roster not in public list: %+v", listOut.Data.Rosters)
+	}
+
+	// 公开列表按类型筛选
+	resp, err = http.Get(env.srv.URL + "/api/rosters?kind=teacher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listOut.Data.Rosters = nil
+	_ = json.NewDecoder(resp.Body).Decode(&listOut)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != teacherID {
+		t.Fatalf("teacher rosters unexpected: status=%d out=%+v", resp.StatusCode, listOut)
+	}
+	resp, err = http.Get(env.srv.URL + "/api/rosters?kind=bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid kind list status=%d, want 400", resp.StatusCode)
 	}
 
 	// 公开下载
