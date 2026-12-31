@@ -206,7 +206,7 @@ GET /api/papers/{id}/download        # 下载试卷原始文件（.json / .zip�
 教师机可通过以下公开只读接口拉取本校「学生名单库」/「教师名单库」中的名单：
 
 ```
-GET /api/rosters?school=<学校>&kind=student|teacher  # 必须带 school，只返回该校名单（不带 kind 返回该校全部类型；不含文件内容）
+GET /api/rosters?school=<学校>&kind=student|teacher  # 必须带 school；学生名单只返回该校的，教师名单为全局共享（不带 kind 返回该校学生名单及全部教师名单；不含文件内容）
 GET /api/rosters/{id}/download                       # 下载名单原始文件（.csv / .json，attachment）
 ```
 
@@ -216,7 +216,7 @@ GET /api/rosters/{id}/download                       # 下载名单原始文件�
 {"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","school":"椒江二职","kind":"student","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv` 或 `.json`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，`school` 表单字段为所属学校（必须已存在），名称自动取文件名（去扩展名）。教师名单通常是一张覆盖全部学校的表：表单可传 `all_schools=1` 由系统为每所学校各存一份（不传 `school`），教师机拉取本校那份后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新名单的学校名称；学校下还有名单时不能删除学校。
+管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv` 或 `.json`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。学生名单必须通过 `school` 字段指定所属学校（必须已存在）；教师名单库全局只维护一份文件，不按学校分存（无需传 `school`，即使传也会忽略），教师机拉取后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新学生名单的学校名称；学校下还有学生名单时不能删除学校。
 
 ## 管理台功能
 
@@ -244,7 +244,7 @@ GET /api/rosters/{id}/download                       # 下载名单原始文件�
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：上报令牌 / 机房
 - `papers`：试卷库（试卷原始文件内容存于 `content` BLOB）
-- `rosters`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；旧数据 `school` 为空显示为“未归属学校”）
+- `rosters`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；学生名单旧数据 `school` 为空显示为“未归属学校”；教师名单为全局共享，`school` 为空显示为“全部学校”）
 - `admins` / `sessions`：管理员与会话
 
 ## 目录结构

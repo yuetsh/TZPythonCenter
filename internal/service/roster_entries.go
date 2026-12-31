@@ -25,7 +25,7 @@ type RosterEntry struct {
 }
 
 // ListRosterEntries 解析名单库中的全部名单文件并返回结构化记录。
-// school/kind 为空时不限制；q 非空时按学校、班级、姓名、准考证号、机房模糊匹配。
+// school/kind 为空时不限制（教师名单为全局共享，不受 school 过滤）；q 非空时按学校、班级、姓名、准考证号、机房模糊匹配。
 func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, error) {
 	school = strings.TrimSpace(school)
 	kind = strings.ToLower(strings.TrimSpace(kind))
@@ -39,8 +39,15 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 	var where []string
 	var args []any
 	if school != "" {
-		where = append(where, `school=?`)
-		args = append(args, school)
+		if kind == RosterKindTeacher {
+			// 教师名单为全局共享，不按学校过滤
+		} else if kind == "" {
+			where = append(where, `(school=? OR kind=?)`)
+			args = append(args, school, RosterKindTeacher)
+		} else {
+			where = append(where, `school=?`)
+			args = append(args, school)
+		}
 	}
 	if kind != "" {
 		where = append(where, `kind=?`)
