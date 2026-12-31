@@ -3,7 +3,6 @@ package service
 import (
 	"database/sql"
 	"encoding/json"
-	"sort"
 	"strings"
 
 	"tzpythoncenter/internal/model"
@@ -115,54 +114,6 @@ func (s *Service) ListRooms() ([]RoomInfo, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// DirectoryRoom 是公开的学校/机房目录项，供教师机拉取用于填写上报配置。
-type DirectoryRoom struct {
-	School   string `json:"school"`
-	RoomName string `json:"room_name"`
-}
-
-// Directory 是公开的学校/机房目录。
-type Directory struct {
-	Schools []string        `json:"schools"`
-	Rooms   []DirectoryRoom `json:"rooms"`
-}
-
-// Directory 汇总数据中心已登记（启用中）的学校与机房，以及历史上报数据中出现的学校机房。
-func (s *Service) Directory() (Directory, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT school, room_name FROM (
-		SELECT school, room_name FROM report_tokens WHERE enabled=1 AND school<>'' AND room_name<>''
-		UNION
-		SELECT school, room_name FROM submissions WHERE school<>'' AND room_name<>''
-	) ORDER BY school, room_name`)
-	if err != nil {
-		return Directory{}, err
-	}
-	defer rows.Close()
-	out := Directory{Schools: []string{}, Rooms: []DirectoryRoom{}}
-	seenSchool := map[string]bool{}
-	for rows.Next() {
-		var school, roomName string
-		if err := rows.Scan(&school, &roomName); err != nil {
-			return Directory{}, err
-		}
-		school = strings.TrimSpace(school)
-		roomName = strings.TrimSpace(roomName)
-		if school == "" || roomName == "" {
-			continue
-		}
-		out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: roomName})
-		if !seenSchool[school] {
-			seenSchool[school] = true
-			out.Schools = append(out.Schools, school)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return Directory{}, err
-	}
-	sort.Strings(out.Schools)
-	return out, nil
 }
 
 func (s *Service) ListExams(school, roomID string) ([]ExamInfo, error) {
