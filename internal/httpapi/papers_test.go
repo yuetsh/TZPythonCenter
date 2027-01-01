@@ -414,3 +414,116 @@ func TestPaperProgramTestCasesAndBlankRunFields(t *testing.T) {
 		}
 	}
 }
+
+func TestPaperPublicSwitch(t *testing.T) {
+	env := setup(t)
+	env.login()
+
+	st, out := env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title":        "公开开关试卷",
+		"duration_min": 30,
+		"questions": []map[string]any{
+			{"id": "q1", "type": "judge", "score": 5, "stem": "<p>1+1=2</p>", "answer": true},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("save paper status=%d out=%v", st, out)
+	}
+	doc, _ := out["data"].(map[string]any)
+	paperID, _ := doc["id"].(string)
+	if paperID == "" || doc["public"] != true {
+		t.Fatalf("new paper should be public by default: %v", doc)
+	}
+
+	publicCount := func() int {
+		resp, err := http.Get(env.srv.URL + "/api/papers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var listOut struct {
+			Data struct {
+				Papers []map[string]any `json:"papers"`
+			} `json:"data"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&listOut)
+		return len(listOut.Data.Papers)
+	}
+	if got := publicCount(); got != 1 {
+		t.Fatalf("public list count=%d, want 1", got)
+	}
+
+	// 关闭允许拉取
+	st, out = env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/public", map[string]any{"public": false})
+	if st != http.StatusOK {
+		t.Fatalf("disable public status=%d out=%v", st, out)
+	}
+	if got := publicCount(); got != 0 {
+		t.Fatalf("public list after disable count=%d, want 0", got)
+	}
+	resp, err := http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("public download after disable status=%d, want 403", resp.StatusCode)
+	}
+	// 管理端列表仍可见且标记为未公开
+	st, out = env.adminJSON("GET", "/api/admin/papers", nil)
+	if st != http.StatusOK {
+		t.Fatalf("admin list status=%d out=%v", st, out)
+	}
+	list, _ := out["data"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["public"] != false {
+		t.Fatalf("admin list unexpected: %v", out)
+	}
+	// 管理端下载不受影响
+	resp, err = env.client.Get(env.srv.URL + "/api/admin/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("admin download after disable status=%d, want 200", resp.StatusCode)
+	}
+	// 编辑保存不改变公开开关
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"id":           paperID,
+		"title":        "公开开关试卷（改名）",
+		"duration_min": 30,
+		"questions": []map[string]any{
+			{"id": "q1", "type": "judge", "score": 5, "stem": "<p>1+1=2</p>", "answer": true},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("update paper status=%d out=%v", st, out)
+	}
+	if d, _ := out["data"].(map[string]any); d["public"] != false {
+		t.Fatalf("update must preserve public=false: %v", d)
+	}
+
+	// 重新开启允许拉取
+	st, out = env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/public", map[string]any{"public": true})
+	if st != http.StatusOK {
+		t.Fatalf("enable public status=%d out=%v", st, out)
+	}
+	if got := publicCount(); got != 1 {
+		t.Fatalf("public list after enable count=%d, want 1", got)
+	}
+	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("public download after enable status=%d, want 200", resp.StatusCode)
+	}
+	// 缺少参数与不存在的试卷
+	if st, _ := env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/public", map[string]any{}); st != http.StatusBadRequest {
+		t.Fatalf("missing public param status=%d, want 400", st)
+	}
+	if st, _ := env.adminJSON("PUT", "/api/admin/papers/nope/public", map[string]any{"public": false}); st != http.StatusNotFound {
+		t.Fatalf("unknown paper status=%d, want 404", st)
+	}
+}

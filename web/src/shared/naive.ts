@@ -11,6 +11,7 @@ import {
   NRadioGroup,
   NSelect,
   NSpin,
+  NSwitch,
   NTag,
 } from 'naive-ui'
 
@@ -25,6 +26,7 @@ const components = {
   NRadioGroup,
   NSelect,
   NSpin,
+  NSwitch,
   NTag,
 }
 

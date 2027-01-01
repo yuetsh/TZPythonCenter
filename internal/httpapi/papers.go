@@ -15,7 +15,7 @@ import (
 // ---------- 公开试卷库接口（供教师机拉取） ----------
 
 func (s *Server) publicPapers(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListPapers()
+	list, err := s.svc.ListPublicPapers()
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -177,6 +177,26 @@ func (s *Server) adminUploadPaperImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]string{"url": url})
+}
+
+func (s *Server) adminSetPaperPublic(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Public *bool `json:"public"`
+	}
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if in.Public == nil {
+		fail(w, http.StatusBadRequest, 40001, "缺少 public 参数")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.svc.SetPaperPublic(id, *in.Public); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, map[string]any{"id": id, "public": *in.Public})
 }
 
 func (s *Server) adminDeletePaper(w http.ResponseWriter, r *http.Request) {

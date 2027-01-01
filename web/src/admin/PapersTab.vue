@@ -18,7 +18,7 @@
           </div>
         </div>
         <div class="form-hint" style="margin-bottom: 12px">
-          可直接新建/编辑试卷，也可上传 <b>.json</b> 或 <b>.zip</b> 试卷文件（zip 内含 1 个 JSON 与图片，单个文件 ≤ 60 MB）。试卷库中的试卷可供教师机在「试卷与考试 → 从数据中心拉取」中直接拉取并导入本机试卷列表。
+          可直接新建/编辑试卷，也可上传 <b>.json</b> 或 <b>.zip</b> 试卷文件（zip 内含 1 个 JSON 与图片，单个文件 ≤ 60 MB）。开启「允许拉取」的试卷可供教师机在「试卷与考试 → 从数据中心拉取」中看到并拉取；关闭后该试卷仅管理台可见。
           <span v-if="uploadHint">当前文件：{{ uploadHint }}</span>
         </div>
 
@@ -28,7 +28,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 56px">序号</th><th>标题</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
+                <th style="width: 56px">序号</th><th>标题</th><th class="nowrap">允许拉取</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -37,6 +37,9 @@
                 <td>
                   <strong>{{ p.title }}</strong>
                   <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
+                </td>
+                <td class="nowrap">
+                  <n-switch :value="!!p.public" :loading="!!publicPending[p.id]" size="small" @update:value="(v: boolean) => togglePublic(p, v)" />
                 </td>
                 <td class="nowrap">{{ p.duration_min || 60 }} 分钟</td>
                 <td>{{ p.question_count ?? '-' }}</td>
@@ -84,6 +87,7 @@ import PaperPreview from './PaperPreview.vue'
 const fb = useFeedback()
 
 const papers = ref<any[]>([])
+const publicPending = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const uploading = ref(false)
 const uploadHint = ref('')
@@ -173,6 +177,22 @@ function editFromPreview() {
   editingId.value = id
   editorOpen.value = true
   window.scrollTo(0, 0)
+}
+
+async function togglePublic(p: any, value: boolean) {
+  if (publicPending.value[p.id]) return
+  publicPending.value[p.id] = true
+  const prev = p.public
+  p.public = value
+  try {
+    await adminApi('PUT', `/api/admin/papers/${encodeURIComponent(p.id)}/public`, { public: value })
+    fb.ok(value ? `已允许拉取「${p.title}」` : `已关闭拉取「${p.title}」`)
+  } catch (e: any) {
+    p.public = prev
+    fb.error(e.message || '操作失败')
+  } finally {
+    publicPending.value[p.id] = false
+  }
 }
 
 async function remove(p: any) {
