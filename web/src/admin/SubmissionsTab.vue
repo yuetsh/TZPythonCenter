@@ -6,9 +6,8 @@
       <div class="toolbar">
         <n-select :value="filter.school" :options="schoolOptions" style="width: 220px" @update:value="onSchoolChange" />
         <n-select :value="filter.roomId" :options="roomOptions" style="width: 240px" @update:value="onRoomChange" />
-        <n-select v-model:value="filter.sessionId" :options="examOptions" style="width: 300px" />
-        <n-input v-model:value="filter.q" placeholder="准考证号 / 姓名 / 班级" style="width: 200px" clearable @keyup.enter="query" />
-        <n-button type="primary" @click="query">查询</n-button>
+        <n-select :value="filter.sessionId" :options="examOptions" style="width: 300px" @update:value="onSessionChange" />
+        <n-input v-model:value="filter.q" placeholder="准考证号 / 姓名 / 班级" style="width: 200px" clearable @keyup.enter="onSearchEnter" />
         <n-button @click="reset">重置</n-button>
         <span class="grow"></span>
         <n-button @click="downloadExport('csv')">导出 CSV</n-button>
@@ -114,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { scoreText } from '../shared/csv'
 import { useFeedback } from '../shared/feedback'
@@ -204,26 +203,32 @@ async function loadExams() {
   }
 }
 
+let listSeq = 0
+let qTimer: any = null
 async function fetchList() {
+  const seq = ++listSeq
   loading.value = true
   try {
     const params = new URLSearchParams()
     if (filter.school) params.set('school', filter.school)
     if (filter.roomId) params.set('room_id', filter.roomId)
     if (filter.sessionId) params.set('session_id', filter.sessionId)
-    if (filter.q) params.set('q', filter.q.trim())
+    const kw = (filter.q || '').trim()
+    if (kw) params.set('q', kw)
     params.set('page', String(filter.page))
     params.set('page_size', String(filter.pageSize))
     const data = await adminApi<any>('GET', '/api/admin/submissions?' + params.toString())
+    if (seq !== listSeq) return
     items.value = data.items || []
     total.value = data.total || 0
     error.value = ''
   } catch (e: any) {
+    if (seq !== listSeq) return
     error.value = e.message || '加载失败'
     items.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 
@@ -231,19 +236,45 @@ async function onSchoolChange(v: string) {
   filter.school = v || ''
   filter.roomId = ''
   filter.sessionId = ''
+  filter.page = 1
   await loadExams()
+  await fetchList()
 }
 
 async function onRoomChange(v: string) {
   filter.roomId = v || ''
   filter.sessionId = ''
+  filter.page = 1
   await loadExams()
+  await fetchList()
+}
+
+async function onSessionChange(v: string) {
+  filter.sessionId = v || ''
+  filter.page = 1
+  await fetchList()
 }
 
 async function query() {
   filter.page = 1
   await loadExams()
   await fetchList()
+}
+
+watch(
+  () => filter.q,
+  () => {
+    clearTimeout(qTimer)
+    qTimer = setTimeout(() => {
+      filter.page = 1
+      fetchList()
+    }, 300)
+  },
+)
+
+function onSearchEnter() {
+  clearTimeout(qTimer)
+  query()
 }
 
 async function reset() {
@@ -298,4 +329,6 @@ onMounted(async () => {
   await loadExams()
   await fetchList()
 })
+
+onBeforeUnmount(() => clearTimeout(qTimer))
 </script>
