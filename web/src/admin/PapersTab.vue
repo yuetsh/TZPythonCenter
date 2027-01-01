@@ -17,10 +17,7 @@
             <input ref="fileInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onFileChange" />
           </div>
         </div>
-        <div class="form-hint" style="margin-bottom: 12px">
-          可直接新建/编辑试卷，也可上传 <b>.json</b> 或 <b>.zip</b> 试卷文件（zip 内含 1 个 JSON 与图片，单个文件 ≤ 60 MB）。开启「允许拉取」的试卷可供教师机在「试卷与考试 → 从数据中心拉取」中看到并拉取；关闭后该试卷仅管理台可见。
-          <span v-if="uploadHint">当前文件：{{ uploadHint }}</span>
-        </div>
+        <div v-if="uploadHint" class="form-hint" style="margin-bottom: 12px">当前文件：{{ uploadHint }}</div>
 
         <div v-if="loading" class="empty">加载中…</div>
         <div v-else-if="papers.length === 0" class="empty">试卷库为空，点击右上角“新建试卷”或“上传试卷”添加</div>

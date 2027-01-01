@@ -2,9 +2,6 @@
   <div>
     <div class="panel">
       <h3>上报地址</h3>
-      <div class="form-hint" style="margin-bottom: 12px">
-        在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址以及学校名称、机房名称即可上报，无需上报码。
-      </div>
       <div class="row">
         <n-input :value="reportUrl" readonly style="flex: 1; min-width: min(260px, 100%)" />
         <n-button type="primary" @click="copy(reportUrl)">复制地址</n-button>
@@ -37,7 +34,6 @@
 
     <div class="panel">
       <h3>数据库备份</h3>
-      <div class="form-hint" style="margin-bottom: 12px">将数据库完整备份到服务器数据目录下，文件名形如 backup-日期-时间.db。</div>
       <div class="row">
         <n-button :disabled="busy" @click="backup">立即备份</n-button>
         <span v-if="backupResult" class="muted">已备份到：<span class="mono">{{ backupResult }}</span></span>
@@ -46,9 +42,7 @@
 
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
-      <div class="form-hint" style="margin-bottom: 12px">
-        删除所有上报成绩、上报批次日志、学校与机房登记信息以及试卷库、学生与教师名单库中的文件。管理员账号和服务器上的备份文件不受影响；删除后无法恢复，建议先备份。
-      </div>
+      <div class="form-hint" style="margin-bottom: 12px">删除后无法恢复，建议先备份。</div>
       <n-button type="error" @click="openClearAll">删除所有数据</n-button>
     </div>
 

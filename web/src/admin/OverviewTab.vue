@@ -25,7 +25,6 @@
       <div class="panel-title-row">
         <div>
           <h3>各学校学生上报情况</h3>
-          <div class="form-hint" style="margin-top: 2px">点击“查看详情”可查看该校各班级及每名学生的上报情况。</div>
         </div>
         <n-button size="small" @click="load">刷新</n-button>
       </div>
@@ -134,7 +133,6 @@
           <span class="badge info">{{ filteredStudents.length }} 人 · 已上报 {{ filteredReportedCount }}</span>
         </div>
       </div>
-      <div class="form-hint" style="margin-bottom: 10px">按准考证号匹配上报记录，多场次考试只标记为已上报一次。</div>
       <div class="toolbar">
         <n-select v-model:value="detailClass" :options="classOptions" style="width: 160px" />
         <n-select v-model:value="detailState" :options="stateOptions" style="width: 130px" />

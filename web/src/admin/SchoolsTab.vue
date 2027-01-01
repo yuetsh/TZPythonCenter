@@ -4,9 +4,6 @@
 
     <div class="panel">
       <h3>添加学校</h3>
-      <div class="form-hint" style="margin-bottom: 12px">
-        先添加学校，再在学校列表的对应学校下直接添加机房。教师机首次登录会从数据中心拉取学校与机房列表，用于选择本机学校和机房。
-      </div>
       <div class="row">
         <n-input v-model:value="newSchoolName" placeholder="如：台州市第一职业技术学校" style="width: 320px; max-width: 100%" @keyup.enter="addSchool" />
         <n-button type="primary" :loading="busy" @click="addSchool">添加学校</n-button>
@@ -17,7 +14,6 @@
       <div class="panel-title-row">
         <div>
           <h3>学校列表</h3>
-          <div class="form-hint" style="margin-top: 2px">每个学校下直接维护机房；同一「学校 + 机房名称」视为同一个机房。</div>
         </div>
         <div class="row" style="gap: 8px; align-items: center">
           <span class="badge info">{{ schools.length }} 所学校 · {{ tokens.length }} 个机房</span>
@@ -94,7 +90,6 @@
           <n-input v-model:value="editSchoolName" @keyup.enter="saveSchoolEdit" />
         </div>
       </div>
-      <div class="form-hint">修改后会同步更新该校机房及历史上报数据中的学校名称。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button @click="showSchoolEdit = false">取消</n-button>
@@ -116,7 +111,6 @@
           <n-input v-model:value="editRoomName" @keyup.enter="saveRoomEdit" />
         </div>
       </div>
-      <div class="form-hint">修改后会同步更新该机房历史上报数据的机房名称。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button @click="showRoomEdit = false">取消</n-button>

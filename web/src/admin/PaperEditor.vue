@@ -113,7 +113,6 @@
                 <n-button size="small" type="error" secondary @click="q.blanks.splice(bi, 1)">删</n-button>
               </div>
               <div><n-button size="small" @click="addBlank(q)">+ 添加空</n-button></div>
-              <div class="muted" style="font-size: 12px">学生填写内容与答案文本不一致时，会用第一个可接受答案生成参考程序并比较运行输出，输出一致即判对。</div>
             </div>
           </div>
           <div class="form-row">
@@ -157,7 +156,6 @@
                 </div>
               </div>
               <div><n-button size="small" @click="addTestCase(q)">+ 添加测试用例</n-button></div>
-              <div class="muted" style="font-size: 12px">至少配置 1 个测试用例（最多 20 个）；按通过用例比例给分；输出比较忽略行尾空格与末尾空行，期望输出为空表示期望程序不输出任何内容。</div>
             </div>
           </div>
           <div class="form-row" style="align-items: flex-start">

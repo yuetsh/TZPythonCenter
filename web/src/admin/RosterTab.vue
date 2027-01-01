@@ -4,15 +4,6 @@
 
     <div class="panel">
       <h3>上传{{ label }}</h3>
-      <div class="form-hint" style="margin-bottom: 12px">
-        上传 <b>.csv</b>、<b>.json</b> 或 <b>.xlsx</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。
-        <template v-if="isTeacher">
-          教师名单库全局共享，不按学校分存；上传后各校教师机可在管理台「{{ pullPath }}」中拉取，导入时按「学校」列只保留本校教师。
-        </template>
-        <template v-else>
-          名单按学校维护，上传后该校教师机可在管理台「{{ pullPath }}」中拉取并导入本机名单。
-        </template>
-      </div>
       <div class="row" style="gap: 12px; flex-wrap: wrap; align-items: center">
         <n-select
           v-if="!isTeacher"
@@ -37,7 +28,6 @@
       <div class="panel-title-row">
         <div>
           <h3>{{ label }}列表</h3>
-          <div class="form-hint" style="margin-top: 2px">按学校、班级查看已同步的{{ isTeacher ? '教师' : '学生' }}名单；同名名单重复上传会保留多份，可在“名单文件”中管理。</div>
         </div>
         <div class="row" style="gap: 8px; align-items: center">
           <span class="badge info">{{ filteredEntries.length }} 人<template v-if="classCount > 0"> · {{ classCount }} 个班级</template></span>
@@ -211,8 +201,6 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const isTeacher = computed(() => props.kind === 'teacher')
 const label = computed(() => (isTeacher.value ? '教师名单' : '学生名单'))
-const pullPath = computed(() => (isTeacher.value ? '学生名单 → 拉取教师名单' : '学生名单 → 从数据中心拉取'))
-const note = computed(() => (isTeacher.value ? '教师任课老师也参加考试，导入后班级为「教师」' : '名单通常不含机房信息'))
 
 const uploadSchoolOptions = computed(() => schools.value.map((s) => ({ label: s.name, value: s.name })))
 
