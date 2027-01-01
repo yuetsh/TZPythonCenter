@@ -145,7 +145,7 @@
                   <span style="flex: 1"></span>
                   <n-button size="small" type="error" secondary @click="q.test_cases.splice(ti, 1)">删</n-button>
                 </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+                <div class="tc-grid">
                   <div>
                     <div class="muted" style="font-size: 12px; margin-bottom: 3px">输入 stdin</div>
                     <n-input v-model:value="tc.input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="运行时提供给 input() 的输入，可为空" style="font-family: Consolas, monospace" />
@@ -460,3 +460,10 @@ async function savePaper() {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 640px) {
+  .tc-grid { grid-template-columns: 1fr; }
+}
+</style>

@@ -6,7 +6,7 @@
         在教师机管理台「AI 与上报 → 上报配置」中填写此上报地址以及学校名称、机房名称即可上报，无需上报码。
       </div>
       <div class="row">
-        <n-input :value="reportUrl" readonly style="flex: 1; min-width: 260px" />
+        <n-input :value="reportUrl" readonly style="flex: 1; min-width: min(260px, 100%)" />
         <n-button type="primary" @click="copy(reportUrl)">复制地址</n-button>
       </div>
     </div>

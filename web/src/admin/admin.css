@@ -60,7 +60,7 @@ tr td.school-cell { background: #f8fafc; border-right: 1px solid var(--line); ve
 .room-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .room-add .n-input { min-width: 160px; max-width: 260px; }
 
-.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 18px; margin-bottom: 18px; }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px 18px; margin-bottom: 18px; }
 .kv div { font-size: 13px; word-break: break-all; }
 .kv b { color: var(--muted); font-weight: 500; margin-right: 6px; }
 
@@ -84,23 +84,44 @@ pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8p
   .a-main { margin-left: 0; }
   .a-top { height: auto; min-height: 48px; padding: 8px 12px; flex-wrap: wrap; gap: 4px 10px; }
   .a-top h2 { font-size: 16px; }
+  .a-top .row { max-width: 100%; }
   .a-content { padding: 12px 10px 32px; max-width: none; }
   .panel { padding: 12px; margin-bottom: 12px; }
+  .panel-title-row { gap: 8px; }
   .grid-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .stat-card { padding: 12px; }
   .stat-card .num { font-size: 22px; }
   .toolbar { gap: 8px; }
-  .toolbar > .n-input, .toolbar > .n-select { width: 100% !important; flex: 1 1 100%; }
+  .toolbar > .n-input, .toolbar > .n-select, .toolbar > .n-input-number { width: 100% !important; flex: 1 1 100%; }
   .toolbar .grow { display: none; }
   .toolbar > .n-button { flex: 1 1 auto; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
   .table-wrap table { width: max-content; min-width: 100%; }
   .table-wrap th, .table-wrap td { white-space: nowrap; }
+  .pagination { flex-wrap: wrap; }
+  .n-modal .row > .n-input,
+  .n-modal .row > .n-select,
+  .n-modal .row > .n-input-number { max-width: 100%; }
   .form-row { align-items: stretch; }
   .form-row > label { width: 100%; }
   .form-row > .ctl { min-width: 0; flex: 1 1 100%; }
   .a-login { padding: 14px; }
   .a-login-card { padding: 24px 18px 20px; }
   .a-brand h1 { font-size: 18px; }
+}
+
+@media (max-width: 640px) {
+  .n-modal .n-card-header { padding: 14px 14px 8px; }
+  .n-modal .n-card__content { padding: 8px 14px 4px; }
+  .n-modal .n-card__footer { padding: 8px 14px 12px; }
+  .n-modal .row > .n-button { flex: 1 1 auto; }
+  .panel-title-row .actions { width: 100%; }
+  .panel-title-row .actions .n-button { flex: 1 1 auto; }
+}
+
+@media (max-width: 480px) {
+  .a-side-title { font-size: 12px; }
+  .a-logo.small { width: 32px; height: 32px; font-size: 13px; }
 }
 
 /* 试卷编辑 */

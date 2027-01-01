@@ -61,7 +61,7 @@
           <div class="muted" style="margin-top: 6px">测试用例：</div>
           <div v-for="(tc, ti) in q.test_cases" :key="ti" style="border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 6px">
             <div class="muted" style="font-size: 12px; margin-bottom: 4px">用例 {{ ti + 1 }}</div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <div class="tc-grid">
               <div>
                 <div class="muted" style="font-size: 12px">输入 stdin：</div>
                 <pre class="out-block">{{ tc.input || '（空）' }}</pre>
@@ -113,4 +113,8 @@ function isCorrect(q: any, key: string) {
 .opt-view { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin-top: 6px; display: flex; align-items: flex-start; gap: 4px; flex-wrap: wrap; }
 .opt-view.correct { border-color: #86efac; background: #f0fdf4; }
 .opt-key-view { font-weight: 600; flex: none; }
+.tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 640px) {
+  .tc-grid { grid-template-columns: 1fr; }
+}
 </style>
