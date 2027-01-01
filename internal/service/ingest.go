@@ -355,6 +355,15 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		})
 	}
 
+	var paperJSON string
+	if len(batch.Questions) > 0 {
+		pb, perr := json.Marshal(model.ReportPaper{MultiplePartial: batch.MultiplePartial, Questions: batch.Questions})
+		if perr != nil {
+			return IngestResult{}, perr
+		}
+		paperJSON = string(pb)
+	}
+
 	tx, err := s.db.Begin()
 	if err != nil {
 		return IngestResult{}, err
@@ -363,6 +372,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 
 	now := nowStr()
 	res := IngestResult{BatchID: batchID, Received: len(cleaned)}
+	changedPapers := map[string]cleanedRec{}
 	for _, c := range cleaned {
 		rec := c.rec
 		var oldID int64
@@ -382,6 +392,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 				tok.ID, batchID, now, now); err != nil {
 				return IngestResult{}, err
 			}
+			changedPapers[c.roomID+"\x00"+c.sessionID+"\x00"+c.examID] = c
 			res.Inserted++
 		case err != nil:
 			return IngestResult{}, err
@@ -400,7 +411,17 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 				c.school, roomName, teacherName, tok.ID, batchID, now, oldID); err != nil {
 				return IngestResult{}, err
 			}
+			changedPapers[c.roomID+"\x00"+c.sessionID+"\x00"+c.examID] = c
 			res.Updated++
+		}
+	}
+	if paperJSON != "" {
+		for _, c := range changedPapers {
+			if _, err := tx.Exec(`INSERT INTO submission_papers(room_id, session_id, exam_id, paper_json, updated_at) VALUES(?,?,?,?,?)
+				ON CONFLICT(room_id, session_id, exam_id) DO UPDATE SET paper_json=excluded.paper_json, updated_at=excluded.updated_at`,
+				c.roomID, c.sessionID, c.examID, paperJSON, now); err != nil {
+				return IngestResult{}, err
+			}
 		}
 	}
 

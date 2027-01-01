@@ -8,7 +8,6 @@
           <th>状态</th>
           <th>学校</th>
           <th>机房</th>
-          <th>教师</th>
           <th>考试 ID</th>
           <th>场次</th>
           <th>记录数</th>
@@ -29,7 +28,6 @@
           </td>
           <td>{{ b.school || '—' }}</td>
           <td>{{ b.room_name || b.room_id || '—' }}</td>
-          <td>{{ b.teacher_name || '—' }}</td>
           <td class="mono">{{ b.exam_id }}</td>
           <td>{{ b.session_name || b.session_id || '—' }}</td>
           <td>{{ b.count }}</td>
@@ -40,7 +38,7 @@
           <td class="mono break">{{ b.batch_id }}</td>
           <td class="wrap-cell">{{ b.error }}</td>
         </tr>
-        <tr v-if="!list || list.length === 0"><td colspan="15" class="empty">暂无上报批次</td></tr>
+        <tr v-if="!list || list.length === 0"><td colspan="14" class="empty">暂无上报批次</td></tr>
       </tbody>
     </table>
   </div>

@@ -48,7 +48,6 @@
           <h2>{{ currentTabLabel }}</h2>
           <div class="row" style="gap: 12px; align-items: center; flex-wrap: wrap">
             <span class="muted">{{ me.app_name || '台州市中职Python技能测试数据中心' }}</span>
-            <span class="muted">管理员：{{ me.username }}</span>
           </div>
         </header>
         <div class="a-content">

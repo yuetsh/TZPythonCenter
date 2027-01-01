@@ -121,6 +121,12 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
   "session_name": "上午场",
   "exam_id": "e_xxx",
   "batch_id": "uuid",
+  "multiple_partial": true,
+  "questions": [
+    {"id": "q1", "type": "single", "stem": "纯文本题干", "score": 5,
+     "options": [{"key": "A", "text": "..."}], "answer": ["B"]},
+    {"id": "q5", "type": "program", "stem": "...", "score": 30, "reference": "参考答案/评分要点"}
+  ],
   "records": [
     {
       "client_uuid": "uuid",
@@ -148,6 +154,8 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
   ]
 }
 ```
+
+`questions`（含可选的 `multiple_partial`）是教师机附带的题目快照，按 `(room_id, session_id, exam_id)` 保存在 `submission_papers` 表，供管理台「提交详情」按题展示题干、选项、学生作答、正确答案、代码、运行结果与判分说明；快照仅在批次中有新增或更新的提交时更新，旧教师机不传时不影响上报，详情页退回显示各题得分与原始作答。
 
 成功响应（HTTP 200）：
 
@@ -245,7 +253,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 ## 管理台功能
 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次、学生上报情况对比（按学校/班级/个人，用学生名单条目与上报记录按 `(school, exam_no)` 匹配，多场次去重）
-- **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；查看某条提交的全部作答、各题得分、stdout/stderr、判分说明、批次 ID；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
+- **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；提交详情按题展示作答：题干、选项正误标记、学生作答与正确答案、程序代码、运行输出、判分说明及得分（旧记录未含题目快照时显示各题得分与原始作答，原始 JSON 折叠保留）；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
 - **学校与机房**：先添加学校，再选择学校添加机房（免码上报也会自动登记学校与机房）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除
 - **试卷库**：新建 / 上传 / 预览 / 编辑 / 下载 / 删除共享试卷（支持单选、多选、判断、代码填空、程序题，富文本题干与图片，代码编辑器），每份试卷可切换「允许拉取」开关；试卷统一在数据中心创建与维护，程序题必须配置测试用例（输入 + 期望输出）
@@ -264,6 +272,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 主要表：
 
 - `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
+- `submission_papers`：随上报批次保存的试卷题目快照（唯一键 `room_id, session_id, exam_id`，用于提交详情展示）
 - `report_batches`：上报批次日志（成功/拒绝）
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：机房档案与机房令牌

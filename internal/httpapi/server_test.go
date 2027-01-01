@@ -775,3 +775,114 @@ func TestHTTPRoomBindingFlow(t *testing.T) {
 		t.Fatalf("status revoked=%d out=%+v", st, statusOut)
 	}
 }
+
+func TestReportPaperSnapshotRoundTrip(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := env.svc.CreateToken("测试学校", "1号机房", "1号机房", "room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimTrue := true
+	batch := model.ReportBatch{
+		RoomID: "room-1", ExamID: "e_001", BatchID: "batch-paper-1", MultiplePartial: true,
+		Questions: []model.ReportQuestion{
+			{
+				ID: "q1", Type: "single", Stem: "下列说法正确的是？", Score: 5,
+				Options: []model.ReportOption{{Key: "A", Text: "甲"}, {Key: "B", Text: "乙"}},
+				Answer:  json.RawMessage(`["B"]`),
+			},
+			{
+				ID: "q2", Type: "blank", Stem: "补全代码", Score: 6,
+				Blanks:       []model.ReportBlank{{Accept: []string{"print(1)", "print( 1 )"}, IgnoreCase: false, Trim: &trimTrue}},
+				CodeTemplate: "for i in range(2):\n    {{1}}",
+			},
+		},
+		Records: []model.ReportRecord{sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 11)},
+	}
+	body, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), "room-1"); st != http.StatusOK {
+		t.Fatalf("ingest status = %d %v", st, out)
+	}
+
+	d, err := env.svc.GetSubmission(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Paper == nil || !d.Paper.MultiplePartial || len(d.Paper.Questions) != 2 {
+		t.Fatalf("paper not stored: %+v", d.Paper)
+	}
+	q1 := d.Paper.Questions[0]
+	if q1.Stem != "下列说法正确的是？" || len(q1.Options) != 2 || string(q1.Answer) != `["B"]` {
+		t.Fatalf("q1 snapshot unexpected: %+v", q1)
+	}
+	q2 := d.Paper.Questions[1]
+	if len(q2.Blanks) != 1 || len(q2.Blanks[0].Accept) != 2 || q2.Blanks[0].Trim == nil || !*q2.Blanks[0].Trim {
+		t.Fatalf("q2 blanks unexpected: %+v", q2.Blanks)
+	}
+	if q2.CodeTemplate == "" {
+		t.Fatalf("code template missing")
+	}
+
+	// HTTP 详情接口返回 paper。
+	env.login()
+	st, out := env.adminJSON("GET", "/api/admin/submissions/1", nil)
+	if st != http.StatusOK {
+		t.Fatalf("detail status = %d %v", st, out)
+	}
+	detail := out["data"].(map[string]any)
+	paper := detail["paper"].(map[string]any)
+	if paper["multiple_partial"] != true || len(paper["questions"].([]any)) != 2 {
+		t.Fatalf("detail paper unexpected: %v", paper)
+	}
+
+	// 旧 revision 携带不同题目快照：被忽略，不覆盖已存快照。
+	stale := batch
+	stale.BatchID = "batch-paper-stale"
+	stale.Questions = []model.ReportQuestion{{ID: "q9", Type: "program", Stem: "旧快照", Score: 1}}
+	stale.Records = []model.ReportRecord{sampleRecord("S001", 1, "2026-12-30T02:04:00Z", 1)}
+	staleBody, _ := json.Marshal(stale)
+	if st, out := env.postReport(staleBody, tok.Token, sign(tok.Token, staleBody), "room-1"); st != http.StatusOK {
+		t.Fatalf("stale ingest status = %d %v", st, out)
+	}
+	d, _ = env.svc.GetSubmission(1)
+	if d.Paper == nil || len(d.Paper.Questions) != 2 || d.Paper.Questions[0].ID != "q1" {
+		t.Fatalf("stale snapshot overwrote paper: %+v", d.Paper)
+	}
+
+	// 新版教师机更新成绩但未携带题目快照：保留原快照。
+	noMeta := model.ReportBatch{
+		RoomID: "room-1", ExamID: "e_001", BatchID: "batch-paper-2",
+		Records: []model.ReportRecord{sampleRecord("S001", 2, "2026-12-30T02:10:00Z", 12)},
+	}
+	noMetaBody, _ := json.Marshal(noMeta)
+	if st, out := env.postReport(noMetaBody, tok.Token, sign(tok.Token, noMetaBody), "room-1"); st != http.StatusOK {
+		t.Fatalf("no-meta update status = %d %v", st, out)
+	}
+	d, _ = env.svc.GetSubmission(1)
+	if d.Paper == nil || len(d.Paper.Questions) != 2 {
+		t.Fatalf("paper lost after metadata-less update: %+v", d.Paper)
+	}
+
+	// 其他场次没有快照时 paper 为空。
+	other := model.ReportBatch{
+		RoomID: "room-1", ExamID: "e_001", SessionID: "s_other", BatchID: "batch-paper-3",
+		Records: []model.ReportRecord{sampleRecord("S002", 1, "2026-12-30T02:05:00Z", 11)},
+	}
+	otherBody, _ := json.Marshal(other)
+	if st, out := env.postReport(otherBody, tok.Token, sign(tok.Token, otherBody), "room-1"); st != http.StatusOK {
+		t.Fatalf("other session status = %d %v", st, out)
+	}
+	otherDetail, err := env.svc.GetSubmission(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherDetail.Paper != nil {
+		t.Fatalf("other session should not have paper: %+v", otherDetail.Paper)
+	}
+}

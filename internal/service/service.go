@@ -112,6 +112,9 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if res.Submissions, err = deleteCount(tx, `DELETE FROM submissions`); err != nil {
 		return ClearResult{}, err
 	}
+	if _, err = deleteCount(tx, `DELETE FROM submission_papers`); err != nil {
+		return ClearResult{}, err
+	}
 	if res.Batches, err = deleteCount(tx, `DELETE FROM report_batches`); err != nil {
 		return ClearResult{}, err
 	}

@@ -59,6 +59,7 @@ type SubmissionDetail struct {
 	UA         string                     `json:"ua"`
 	Answers    map[string]json.RawMessage `json:"answers"`
 	Scores     []model.ReportScore        `json:"scores"`
+	Paper      *model.ReportPaper         `json:"paper,omitempty"`
 }
 
 type SubmissionFilter struct {
@@ -362,6 +363,14 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 	_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
 	d.Scores = []model.ReportScore{}
 	_ = json.Unmarshal([]byte(scoresJSON), &d.Scores)
+	var paperJSON string
+	if err := s.db.QueryRow(`SELECT paper_json FROM submission_papers WHERE room_id=? AND session_id=? AND exam_id=?`,
+		d.RoomID, d.SessionID, d.ExamID).Scan(&paperJSON); err == nil && paperJSON != "" {
+		var paper model.ReportPaper
+		if json.Unmarshal([]byte(paperJSON), &paper) == nil && len(paper.Questions) > 0 {
+			d.Paper = &paper
+		}
+	}
 	return &d, nil
 }
 

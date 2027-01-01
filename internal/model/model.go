@@ -16,6 +16,37 @@ type ReportScore struct {
 	Comment    string   `json:"comment,omitempty"`
 }
 
+type ReportOption struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+type ReportBlank struct {
+	Accept     []string `json:"accept"`
+	IgnoreCase bool     `json:"ignore_case,omitempty"`
+	Trim       *bool    `json:"trim,omitempty"`
+}
+
+// ReportQuestion 是教师机随成绩上报的题目快照（仅用于数据中心展示，不参与判分）。
+type ReportQuestion struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	Stem         string          `json:"stem,omitempty"`
+	Score        float64         `json:"score"`
+	Scoring      string          `json:"scoring,omitempty"`
+	Options      []ReportOption  `json:"options,omitempty"`
+	Answer       json.RawMessage `json:"answer,omitempty"`
+	Blanks       []ReportBlank   `json:"blanks,omitempty"`
+	CodeTemplate string          `json:"code_template,omitempty"`
+	Reference    string          `json:"reference,omitempty"`
+}
+
+// ReportPaper 是一份试卷的题目快照（不含测试用例等判分细节）。
+type ReportPaper struct {
+	MultiplePartial bool             `json:"multiple_partial"`
+	Questions       []ReportQuestion `json:"questions"`
+}
+
 type ReportRecord struct {
 	ClientUUID  string                     `json:"client_uuid"`
 	Revision    int                        `json:"revision"`
@@ -38,13 +69,15 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	RoomID      string         `json:"room_id"`
-	School      string         `json:"school,omitempty"`
-	RoomName    string         `json:"room_name,omitempty"`
-	TeacherName string         `json:"teacher_name,omitempty"`
-	SessionID   string         `json:"session_id,omitempty"`
-	SessionName string         `json:"session_name,omitempty"`
-	ExamID      string         `json:"exam_id"`
-	BatchID     string         `json:"batch_id"`
-	Records     []ReportRecord `json:"records"`
+	RoomID          string           `json:"room_id"`
+	School          string           `json:"school,omitempty"`
+	RoomName        string           `json:"room_name,omitempty"`
+	TeacherName     string           `json:"teacher_name,omitempty"`
+	SessionID       string           `json:"session_id,omitempty"`
+	SessionName     string           `json:"session_name,omitempty"`
+	ExamID          string           `json:"exam_id"`
+	BatchID         string           `json:"batch_id"`
+	MultiplePartial bool             `json:"multiple_partial,omitempty"`
+	Questions       []ReportQuestion `json:"questions,omitempty"`
+	Records         []ReportRecord   `json:"records"`
 }
