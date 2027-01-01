@@ -4,8 +4,8 @@
 
     <div class="panel">
       <div class="toolbar">
-        <n-select v-model:value="filter.school" :options="schoolOptions" style="width: 220px" @update:value="onSchoolChange" />
-        <n-select v-model:value="filter.roomId" :options="roomOptions" style="width: 240px" @update:value="onRoomChange" />
+        <n-select :value="filter.school" :options="schoolOptions" style="width: 220px" @update:value="onSchoolChange" />
+        <n-select :value="filter.roomId" :options="roomOptions" style="width: 240px" @update:value="onRoomChange" />
         <n-select v-model:value="filter.sessionId" :options="examOptions" style="width: 300px" />
         <n-input v-model:value="filter.q" placeholder="准考证号 / 姓名 / 班级" style="width: 200px" clearable @keyup.enter="query" />
         <n-button type="primary" @click="query">查询</n-button>
@@ -227,13 +227,15 @@ async function fetchList() {
   }
 }
 
-async function onSchoolChange() {
+async function onSchoolChange(v: string) {
+  filter.school = v || ''
   filter.roomId = ''
   filter.sessionId = ''
   await loadExams()
 }
 
-async function onRoomChange() {
+async function onRoomChange(v: string) {
+  filter.roomId = v || ''
   filter.sessionId = ''
   await loadExams()
 }
