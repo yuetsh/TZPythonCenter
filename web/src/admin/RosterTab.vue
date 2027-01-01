@@ -70,6 +70,7 @@
               <th style="width: 36px">
                 <n-checkbox :checked="pageAllChecked" :indeterminate="pageSomeChecked" @update:checked="togglePage" />
               </th>
+              <th style="width: 56px">序号</th>
               <th>学校</th>
               <th v-if="showClass">班级</th>
               <th>姓名</th>
@@ -83,6 +84,7 @@
               <td>
                 <n-checkbox :checked="selectedIds.has(e.id)" @update:checked="(v) => toggleOne(e.id, !!v)" />
               </td>
+              <td class="muted">{{ (page - 1) * PAGE_SIZE + idx + 1 }}</td>
               <td><b>{{ schoolLabel(e.school) }}</b></td>
               <td v-if="showClass">{{ e.class_name || '—' }}</td>
               <td>{{ e.name || '—' }}</td>
@@ -151,10 +153,11 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>名称</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th></tr>
+            <tr><th style="width: 56px">序号</th><th>学校</th><th>名称</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th></tr>
           </thead>
           <tbody>
-            <tr v-for="r in list" :key="r.id">
+            <tr v-for="(r, idx) in list" :key="r.id">
+              <td class="muted">{{ idx + 1 }}</td>
               <td><b>{{ schoolLabel(r.school) }}</b></td>
               <td>{{ r.title }}</td>
               <td class="break">{{ r.filename }}</td>

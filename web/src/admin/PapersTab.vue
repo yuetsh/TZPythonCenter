@@ -28,11 +28,12 @@
           <table>
             <thead>
               <tr>
-                <th>标题</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
+                <th style="width: 56px">序号</th><th>标题</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="p in papers" :key="p.id">
+              <tr v-for="(p, idx) in papers" :key="p.id">
+                <td class="muted">{{ idx + 1 }}</td>
                 <td>
                   <strong>{{ p.title }}</strong>
                   <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>

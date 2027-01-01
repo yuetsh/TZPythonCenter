@@ -33,10 +33,11 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>班级数</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th><th>操作</th></tr>
+            <tr><th style="width: 56px">序号</th><th>学校</th><th>班级数</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th><th>操作</th></tr>
           </thead>
           <tbody>
-            <tr v-for="s in schoolStats" :key="s.school">
+            <tr v-for="(s, idx) in schoolStats" :key="s.school">
+              <td class="muted">{{ idx + 1 }}</td>
               <td><b>{{ schoolLabel(s.school) }}</b></td>
               <td>{{ classCountBySchool.get(s.school) || 0 }}</td>
               <td>{{ s.students }}</td>
@@ -47,7 +48,7 @@
                 <n-button size="small" @click="openDetail(s.school)">查看详情</n-button>
               </td>
             </tr>
-            <tr v-if="schoolStats.length === 0"><td colspan="7" class="empty">暂无名单数据</td></tr>
+            <tr v-if="schoolStats.length === 0"><td colspan="8" class="empty">暂无名单数据</td></tr>
           </tbody>
         </table>
       </div>
@@ -62,11 +63,12 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>机房</th><th>提交记录数</th><th>考试数</th><th>最近上报时间</th></tr>
+            <tr><th style="width: 56px">序号</th><th>学校</th><th>机房</th><th>提交记录数</th><th>考试数</th><th>最近上报时间</th></tr>
           </thead>
           <tbody>
-            <template v-for="g in groups" :key="g.school">
+            <template v-for="(g, gi) in groups" :key="g.school">
               <tr v-for="(r, idx) in g.rooms" :key="r.room_id">
+                <td class="muted">{{ roomRowNo(gi, idx) }}</td>
                 <td v-if="idx === 0" class="school-cell" :rowspan="g.rooms.length"><b>{{ g.school }}</b></td>
                 <td>{{ roomName(r) || '—' }}</td>
                 <td>{{ r.submission_count }}</td>
@@ -74,7 +76,7 @@
                 <td>{{ fmtDateTime(r.last_received_at) }}</td>
               </tr>
             </template>
-            <tr v-if="groups.length === 0"><td colspan="5" class="empty">暂无上报数据</td></tr>
+            <tr v-if="groups.length === 0"><td colspan="6" class="empty">暂无上报数据</td></tr>
           </tbody>
         </table>
       </div>
@@ -105,16 +107,17 @@
       <div v-else class="table-wrap" style="margin-bottom: 16px">
         <table>
           <thead>
-            <tr><th>班级</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th></tr>
+            <tr><th style="width: 56px">序号</th><th>班级</th><th>学生数</th><th>已上报</th><th>未上报</th><th>上报率</th></tr>
           </thead>
           <tbody>
             <tr
-              v-for="c in classGroups"
+              v-for="(c, idx) in classGroups"
               :key="c.className"
               :style="{ cursor: 'pointer', background: detailClass === c.className ? '#f0f9f4' : '' }"
               title="点击筛选下方学生明细"
               @click="detailClass = detailClass === c.className ? ALL : c.className"
             >
+              <td class="muted">{{ idx + 1 }}</td>
               <td><b>{{ c.className || '未分班' }}</b></td>
               <td>{{ c.students }}</td>
               <td>{{ c.reported }}</td>
@@ -142,10 +145,11 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>最近上报时间</th></tr>
+            <tr><th style="width: 56px">序号</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>最近上报时间</th></tr>
           </thead>
           <tbody>
             <tr v-for="(r, idx) in pagedStudents" :key="idx">
+              <td class="muted">{{ (page - 1) * PAGE_SIZE + idx + 1 }}</td>
               <td>{{ r.class_name || '—' }}</td>
               <td>{{ r.name || '—' }}</td>
               <td class="mono">{{ r.exam_no || '—' }}</td>
@@ -196,6 +200,12 @@ const stateOptions = [
 
 function roomName(r: any) {
   return (r && (r.room_name || r.room_id)) || ''
+}
+
+function roomRowNo(groupIndex: number, rowIndex: number) {
+  let n = 0
+  for (let i = 0; i < groupIndex; i++) n += (groups.value[i]?.rooms?.length || 0)
+  return n + rowIndex + 1
 }
 
 function schoolLabel(school: string) {

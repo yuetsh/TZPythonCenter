@@ -19,12 +19,13 @@
         <table>
           <thead>
             <tr>
-              <th>学校</th><th>机房</th><th>考试</th><th>场次</th><th>准考证号</th><th>姓名</th><th>班级</th>
+              <th style="width: 56px">序号</th><th>学校</th><th>机房</th><th>考试</th><th>场次</th><th>准考证号</th><th>姓名</th><th>班级</th>
               <th>总分</th><th>版本</th><th class="nowrap">提交时间</th><th class="nowrap">最近上报</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in items" :key="r.id">
+            <tr v-for="(r, idx) in items" :key="r.id">
+              <td class="muted">{{ (filter.page - 1) * filter.pageSize + idx + 1 }}</td>
               <td>{{ r.school || '—' }}</td>
               <td>{{ r.room_name || r.room_id }}</td>
               <td>{{ r.exam_title || r.exam_id }}</td>
@@ -38,7 +39,7 @@
               <td class="nowrap">{{ fmtDateTime(r.last_received_at) }}</td>
               <td><n-button size="small" @click="openDetail(r.id)">查看</n-button></td>
             </tr>
-            <tr v-if="items.length === 0"><td colspan="12" class="empty">暂无记录</td></tr>
+            <tr v-if="items.length === 0"><td colspan="13" class="empty">暂无记录</td></tr>
           </tbody>
         </table>
       </div>

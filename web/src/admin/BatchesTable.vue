@@ -3,6 +3,7 @@
     <table>
       <thead>
         <tr>
+          <th style="width: 56px">序号</th>
           <th class="nowrap">时间</th>
           <th>状态</th>
           <th>学校</th>
@@ -20,7 +21,8 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="b in list" :key="b.id">
+        <tr v-for="(b, idx) in list" :key="b.id">
+          <td class="muted">{{ idx + 1 }}</td>
           <td class="nowrap">{{ fmtDateTime(b.created_at) }}</td>
           <td>
             <span class="badge" :class="b.status === 'ok' ? 'ok' : 'err'">{{ b.status === 'ok' ? '成功' : '拒绝' }}</span>
@@ -38,7 +40,7 @@
           <td class="mono break">{{ b.batch_id }}</td>
           <td>{{ b.error }}</td>
         </tr>
-        <tr v-if="!list || list.length === 0"><td colspan="14" class="empty">暂无上报批次</td></tr>
+        <tr v-if="!list || list.length === 0"><td colspan="15" class="empty">暂无上报批次</td></tr>
       </tbody>
     </table>
   </div>
