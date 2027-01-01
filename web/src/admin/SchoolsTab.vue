@@ -349,7 +349,7 @@ onMounted(load)
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: #f5f3ff;
+  background: #ecfdf5;
   color: var(--primary);
   font-weight: 700;
   font-size: 15px;
@@ -383,7 +383,7 @@ onMounted(load)
   line-height: 1.4;
   transition: background .12s, border-color .12s;
 }
-.room-chip:hover { background: #fff; border-color: #c4b5fd; }
+.room-chip:hover { background: #fff; border-color: #6ee7b7; }
 .room-chip-name { font-weight: 600; margin-right: 2px; }
 .icon-btn {
   width: 24px;

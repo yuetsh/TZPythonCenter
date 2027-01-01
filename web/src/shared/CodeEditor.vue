@@ -33,19 +33,19 @@ const code = computed({
 const lightTheme = EditorView.theme(
   {
     '&': { backgroundColor: '#ffffff', color: '#1e293b' },
-    '.cm-content': { caretColor: '#7c3aed' },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#7c3aed' },
+    '.cm-content': { caretColor: '#059669' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#059669' },
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: '#c4b5fd80',
+      backgroundColor: '#6ee7b780',
     },
-    '.cm-selectionMatch': { backgroundColor: '#ede9fe' },
-    '&.cm-focused .cm-matchingBracket': { backgroundColor: '#ede9fe', outline: '1px solid #c4b5fd' },
+    '.cm-selectionMatch': { backgroundColor: '#d1fae5' },
+    '&.cm-focused .cm-matchingBracket': { backgroundColor: '#d1fae5', outline: '1px solid #6ee7b7' },
     '.cm-activeLine': { backgroundColor: '#f8fafc' },
     '.cm-gutters': { backgroundColor: '#f8fafc', color: '#94a3b8', borderRight: '1px solid #e2e8f0' },
     '.cm-activeLineGutter': { backgroundColor: '#f1f5f9', color: '#475569' },
     '.cm-panels': { backgroundColor: '#f8fafc', color: '#1e293b' },
     '.cm-tooltip': { border: '1px solid #e2e8f0', backgroundColor: '#ffffff', color: '#1e293b' },
-    '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: '#f5f3ff', color: '#6d28d9' },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: '#ecfdf5', color: '#047857' },
     '.cm-completionDetail': { color: '#64748b' },
   },
   { dark: false },
@@ -68,9 +68,9 @@ const extensions = [
   border: 1px solid #e2e8f0;
 }
 .code-editor-wrap :deep(.cm-editor.cm-focused) {
-  outline: 2px solid rgba(124, 58, 237, 0.35);
+  outline: 2px solid rgba(5, 150, 105, 0.35);
   outline-offset: 0;
-  border-color: #c4b5fd;
+  border-color: #6ee7b7;
 }
 .code-editor-wrap :deep(.cm-scroller) {
   font-family: Consolas, "Courier New", monospace;
