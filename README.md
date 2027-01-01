@@ -87,10 +87,10 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 2. 教师机首次设置本机学校机房（或在「数据中心上报」页点击“绑定机房”）时，会自动向中心提交机房绑定申请；中心管理台「学校与机房」顶部出现「待确认的机房绑定」，管理员点击“通过”后，教师机自动取得机房令牌，无需分发或填写任何上报码。
    - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，本地调试可在「数据中心上报」页修改
    - 绑定确认后，该教师机的成绩上报、拉取试卷/名单与考后取答案都会自动携带机房令牌；解除绑定或重新绑定其他设备会使原教师机令牌失效
-   - 考后取答案（`/api/papers/{id}/answers`）使用同一机房令牌
+   - 考后取答案（`/api/papers/{id}/answers`）使用同一机房令牌；且管理员需在「试卷库」打开该试卷的「答案发布」开关，未发布时接口返回 403
 3. 教师机在「数据中心上报」页手动点击“立即上报”，每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。后台没有定时自动上报任务。
-4. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件，是否对教师机开放由每份试卷的「允许拉取」开关控制；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）；数据中心修改试卷后，教师机可原地同步更新并在考后取回答案判分。
-5. 名单共享：中心管理台维护 `.csv` / `.json` / `.xlsx` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）。学生名单按学校归属，教师名单库全局共享、不按学校分存（可上传多份，教师机导入时按「学校」列只保留本校教师）；教师机按本机学校拉取名单并导入（教师机未设置本机学校时无法拉取）。
+4. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件，是否对教师机开放由每份试卷的「允许拉取」开关控制，是否允许考后取答案由「答案发布」开关控制；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）；数据中心修改试卷后，教师机可原地同步更新并在考后取回答案判分。
+5. 名单共享：中心管理台维护 `.csv` / `.json` / `.xlsx` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）。学生名单按学校归属，教师名单库全局共享、不按学校分存（可上传多份，教师机导入时按「学校」列只保留本校教师）；教师机按机房令牌所属学校拉取名单并导入（需先完成机房绑定；未绑定时无法拉取）。
 
 ### 上报接口
 
@@ -197,9 +197,9 @@ GET /api/papers/{id}/download        # 下载教师机版试卷原始文件（.j
 GET /api/papers/{id}/answers         # 考后取答案：必须带 Authorization: Bearer <有效机房令牌>
 ```
 
-`GET /api/papers/{id}/answers` 响应包含 `paper_id`、`updated_at` 和各题 `id`、`type` 以及 `answer`（选择/判断）、`blanks`（填空可接受答案）或 `reference`（程序题参考答案）；缺令牌或令牌无效/停用返回 401。该接口不校验签名，也不校验试卷是否 public 或考试是否结束（考试阶段约束由教师机侧控制）。
+`GET /api/papers/{id}/answers` 响应包含 `paper_id`、`updated_at`、`version` 和各题 `id`、`type` 以及 `answer`（选择/判断）、`blanks`（填空可接受答案）或 `reference`（程序题参考答案）。该接口要求有效机房令牌（缺令牌或无效返回 401），且试卷须已开启「答案发布」否则返回 403；不校验签名、试卷是否 public 或考试是否结束（考试阶段约束由教师机侧控制）。
 
-下载教师机版试卷时，响应头 `X-Paper-Updated-At` 对应该文件的 `updated_at`。教师机取答案时会核对版本和各题计分方式。考试中勘误请编辑原卷并通知各机房手动同步。若更改题意，先核对其他场次和已交卷学生的处理办法。教师机同步后会按新版重判本机该卷各场次的自动评分题，需重新上报。
+下载教师机版试卷时，响应头 `X-Paper-Updated-At` 对应该文件的 `updated_at`，`X-Paper-Version` 为试卷内容（`paper_json`）的 sha256 前 16 位十六进制哈希（答案响应中的 `version` 同值）。教师机取答案时会核对 `updated_at`、内容版本、题目结构和各题计分方式。考试中勘误请编辑原卷并通知各机房手动同步。若更改题意，先核对其他场次和已交卷学生的处理办法。教师机同步后会按新版重判本机该卷各场次的自动评分题，需重新上报。
 
 ### 争议题统一处理
 
@@ -221,24 +221,24 @@ GET /api/papers/{id}/answers         # 考后取答案：必须带 Authorization
 {"code":0,"message":"ok","data":{"papers":[{"id":"<id>","title":"模拟卷（一）","filename":"模拟卷（一）.zip","size":123456,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}`（结构化试卷详情，用于预览/编辑）、`POST /api/admin/papers/save`（新建/保存试卷 JSON）、`PUT /api/admin/papers/{id}/public`（设置是否允许教师机拉取）、`POST /api/admin/uploads`（富文本题干图片上传，返回 data URI）、`GET /api/admin/papers/{id}/images/{name}`、`GET /api/admin/papers/{id}/download`（管理端下载含答案）、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。管理台支持直接新建、预览、编辑试卷（含题干图片）；保存后自动生成教师机可导入的文件（无图片为 `.json`，有图片为含 `images/` 的 `.zip`）。程序题必须配置 1–20 个测试用例（`test_cases`：`input` + `output`，导入/保存时校验），代码填空题可配置运行输入 `run_input` 与运行时限 `time_limit_ms`；下发给教师机的文件会移除选择/判断/填空答案与参考答案，但保留程序题测试用例用于判分。
+管理端接口（需管理员 Cookie 会话）：「试卷库」页面使用的 `GET/POST /api/admin/papers`、`GET /api/admin/papers/{id}`（结构化试卷详情，用于预览/编辑）、`POST /api/admin/papers/save`（新建/保存试卷 JSON）、`PUT /api/admin/papers/{id}/public`（设置是否允许教师机拉取）、`PUT /api/admin/papers/{id}/answers-release`（设置是否发布答案，请求体 `{"released":true|false}`）、`POST /api/admin/uploads`（富文本题干图片上传，返回 data URI）、`GET /api/admin/papers/{id}/images/{name}`、`GET /api/admin/papers/{id}/download`（管理端下载含答案）、`DELETE /api/admin/papers/{id}`。上传仅接受 `.json` 或 `.zip`（单个 ≤ 60 MB，zip 内含 1 个 JSON 与图片），标题自动取试卷 JSON 的 `title`，缺失时取文件名。管理台支持直接新建、预览、编辑试卷（含题干图片）；保存后自动生成教师机可导入的文件（无图片为 `.json`，有图片为含 `images/` 的 `.zip`）。程序题必须配置 1–20 个测试用例（`test_cases`：`input` + `output`，导入/保存时校验），代码填空题可配置运行输入 `run_input` 与运行时限 `time_limit_ms`；下发给教师机的文件会移除选择/判断/填空答案与参考答案，但保留程序题测试用例用于判分。
 
-### 公开名单库接口
+### 名单库接口（需机房令牌）
 
-教师机可通过以下公开只读接口拉取本校「学生名单库」/「教师名单库」中的名单：
+教师机使用机房令牌拉取「学生名单库」/「教师名单库」中的名单，学生名单仅限令牌所属学校：
 
 ```
-GET /api/rosters?school=<学校>&kind=student|teacher  # 必须带 school；学生名单只返回该校的，教师名单为全局共享（不带 kind 返回该校学生名单及全部教师名单；不含文件内容）
-GET /api/rosters/{id}/download                       # 下载名单原始文件（.csv / .json / .xlsx，attachment）
+GET /api/rosters?school=<学校>&kind=student|teacher  # 必须带 Authorization: Bearer <机房令牌>；学生名单只返回令牌所属学校的名单，教师名单为全局共享（不带 kind 返回本校学生名单及全部教师名单；不含文件内容）
+GET /api/rosters/{id}/download                       # 必须带 Authorization: Bearer <机房令牌>；下载名单原始文件（.csv / .json / .xlsx，attachment）
 ```
 
-缺 `school` 参数返回 400。`GET /api/rosters?school=椒江二职` 响应示例：
+缺少或无效令牌返回 401；教师机令牌未绑定学校或查询的学生名单不属于令牌所属学校返回 403；`school` 参数必须与令牌所属学校一致（缺省时按令牌所属学校查询）。`GET /api/rosters?school=椒江二职` 响应示例：
 
 ```json
 {"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","school":"椒江二职","kind":"student","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv`、`.json` 或 `.xlsx`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。学生名单必须通过 `school` 字段指定所属学校（必须已存在）；教师名单库全局共享、不按学校分存（无需传 `school`，即使传也会忽略），可上传多份并存，教师机拉取全部教师名单后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新学生名单的学校名称；学校下还有学生名单时不能删除学校。
+管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`（管理员不受学校范围限制）、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv`、`.json` 或 `.xlsx`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。学生名单必须通过 `school` 字段指定所属学校（必须已存在）；教师名单库全局共享、不按学校分存（无需传 `school`，即使传也会忽略），可上传多份并存，教师机拉取全部教师名单后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新学生名单的学校名称；学校下还有学生名单时不能删除学校。
 
 名单文件会解析为条目（`roster_entries`）供管理台按学校/关键字筛选、单条新增/编辑/删除及勾选批量删除；每次修改会自动重写对应名单文件内容（JSON 保持 JSON，CSV/XLSX 重写为带表头 CSV，原文件名同步改为 `.csv`）。学生条目必须有准考证号且所属学校存在；同一名单内考号不能重复；教师条目无考号时按学校+姓名生成 `TA`+4 位稳定考号。
 

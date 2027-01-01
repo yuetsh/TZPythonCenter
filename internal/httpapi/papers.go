@@ -39,6 +39,9 @@ func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAn
 		return
 	}
 	w.Header().Set("X-Paper-Updated-At", p.UpdatedAt)
+	if p.Version != "" {
+		w.Header().Set("X-Paper-Version", p.Version)
+	}
 	name := filename
 	if name == "" {
 		name = p.Filename
@@ -193,6 +196,26 @@ func (s *Server) adminSetPaperPublic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{"id": id, "public": *in.Public})
+}
+
+func (s *Server) adminSetPaperAnswersReleased(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Released *bool `json:"released"`
+	}
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if in.Released == nil {
+		fail(w, http.StatusBadRequest, 40001, "缺少 released 参数")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if err := s.svc.SetPaperAnswersReleased(id, *in.Released); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, map[string]any{"id": id, "answers_released": *in.Released})
 }
 
 func (s *Server) adminDeletePaper(w http.ResponseWriter, r *http.Request) {

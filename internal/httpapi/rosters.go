@@ -14,11 +14,20 @@ import (
 
 // ---------- 公开名单库接口（供教师机拉取） ----------
 
-// publicRosters 按学校返回名单库列表：教师机必须带上本机学校；学生名单只返回本校的，教师名单为全局共享。
+// publicRosters 按学校返回名单库列表：必须携带机房上报令牌，且只能拉取本机房绑定学校的名单。
 func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
-	school := strings.TrimSpace(r.URL.Query().Get("school"))
+	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	school := strings.TrimSpace(tok.School)
 	if school == "" {
-		fail(w, http.StatusBadRequest, 40001, "缺少 school 参数，请先在教师机设置本机学校")
+		fail(w, http.StatusForbidden, 40300, "机房尚未绑定学校，无法拉取名单")
+		return
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("school")); q != "" && q != school {
+		fail(w, http.StatusForbidden, 40300, "只能拉取本机房绑定学校的名单")
 		return
 	}
 	list, err := s.svc.ListRosters(school, r.URL.Query().Get("kind"))
@@ -30,11 +39,33 @@ func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicRosterDownload(w http.ResponseWriter, r *http.Request) {
+	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
 	roster, data, err := s.svc.GetRoster(chi.URLParam(r, "id"))
 	if err != nil {
 		s.respondErr(w, err)
 		return
 	}
+	if roster.Kind != service.RosterKindTeacher && (tok.School == "" || roster.School != tok.School) {
+		fail(w, http.StatusForbidden, 40300, "只能下载本机房绑定学校的名单")
+		return
+	}
+	writeRosterDownload(w, roster, data)
+}
+
+func (s *Server) adminRosterDownload(w http.ResponseWriter, r *http.Request) {
+	roster, data, err := s.svc.GetRoster(chi.URLParam(r, "id"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	writeRosterDownload(w, roster, data)
+}
+
+func writeRosterDownload(w http.ResponseWriter, roster service.Roster, data []byte) {
 	name := roster.Filename
 	if name == "" {
 		name = roster.Title

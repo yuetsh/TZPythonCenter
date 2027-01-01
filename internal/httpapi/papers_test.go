@@ -173,7 +173,21 @@ func TestPaperLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 未发布答案时拒绝取答案
 	req, _ := http.NewRequest(http.MethodGet, answersURL, nil)
+	req.Header.Set("Authorization", "Bearer "+tok.Token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("answers before release status=%d, want 403", resp.StatusCode)
+	}
+	if st, out := env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/answers-release", map[string]any{"released": true}); st != http.StatusOK {
+		t.Fatalf("release answers status=%d out=%v", st, out)
+	}
+	req, _ = http.NewRequest(http.MethodGet, answersURL, nil)
 	req.Header.Set("Authorization", "Bearer "+tok.Token)
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -552,6 +566,12 @@ func TestDisputedQuestions(t *testing.T) {
 	meta, data, _, err := env.svc.GetPaperFile(id, false)
 	if err != nil || bytes.Contains(data, []byte(`"answer"`)) || !bytes.Contains(data, []byte(`"scoring": "void"`)) || !bytes.Contains(data, []byte(`"scoring": "full_credit"`)) {
 		t.Fatalf("paper: %s, %v", data, err)
+	}
+	if _, err := env.svc.GetPaperAnswers(id); err == nil {
+		t.Fatal("unreleased answers should be refused")
+	}
+	if err := env.svc.SetPaperAnswersReleased(id, true); err != nil {
+		t.Fatal(err)
 	}
 	answers, err := env.svc.GetPaperAnswers(id)
 	if err != nil || answers.UpdatedAt != meta.UpdatedAt || len(answers.Questions) != 2 || answers.Questions[0].Scoring != "void" || answers.Questions[1].Scoring != "full_credit" {

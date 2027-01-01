@@ -25,7 +25,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 56px">序号</th><th>标题</th><th class="nowrap">允许拉取</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
+                <th style="width: 56px">序号</th><th>标题</th><th class="nowrap">允许拉取</th><th class="nowrap">答案发布</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -38,6 +38,9 @@
                 </td>
                 <td class="nowrap">
                   <n-switch :value="!!p.public" :loading="!!publicPending[p.id]" size="small" @update:value="(v: boolean) => togglePublic(p, v)" />
+                </td>
+                <td class="nowrap">
+                  <n-switch :value="!!p.answers_released" :loading="!!releasePending[p.id]" size="small" @update:value="(v: boolean) => toggleReleased(p, v)" />
                 </td>
                 <td class="nowrap">{{ p.duration_min || 60 }} 分钟</td>
                 <td>{{ p.question_count ?? '-' }}</td>
@@ -86,6 +89,7 @@ const fb = useFeedback()
 
 const papers = ref<any[]>([])
 const publicPending = ref<Record<string, boolean>>({})
+const releasePending = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const uploading = ref(false)
 const uploadHint = ref('')
@@ -190,6 +194,22 @@ async function togglePublic(p: any, value: boolean) {
     fb.error(e.message || '操作失败')
   } finally {
     publicPending.value[p.id] = false
+  }
+}
+
+async function toggleReleased(p: any, value: boolean) {
+  if (releasePending.value[p.id]) return
+  releasePending.value[p.id] = true
+  const prev = p.answers_released
+  p.answers_released = value
+  try {
+    await adminApi('PUT', `/api/admin/papers/${encodeURIComponent(p.id)}/answers-release`, { released: value })
+    fb.ok(value ? `已发布「${p.title}」的标准答案` : `已撤回「${p.title}」的标准答案`)
+  } catch (e: any) {
+    p.answers_released = prev
+    fb.error(e.message || '操作失败')
+  } finally {
+    releasePending.value[p.id] = false
   }
 }
 

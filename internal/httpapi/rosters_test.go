@@ -71,15 +71,50 @@ type rosterListResp struct {
 	} `json:"data"`
 }
 
-func (e *testEnv) getPublicRosters(query string) (int, rosterListResp) {
+func (e *testEnv) tokenForSchool(school string) string {
 	e.t.Helper()
-	resp, err := http.Get(e.srv.URL + "/api/rosters" + query)
+	tok, err := e.svc.CreateToken(school, "1号机房", "", "")
+	if err != nil {
+		e.t.Fatalf("create token for %s: %v", school, err)
+	}
+	return tok.Token
+}
+
+func (e *testEnv) deleteTokensForSchool(school string) {
+	e.t.Helper()
+	list, err := e.svc.ListTokens()
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	for _, tok := range list {
+		if tok.School == school {
+			if err := e.svc.DeleteToken(tok.ID); err != nil {
+				e.t.Fatal(err)
+			}
+		}
+	}
+}
+
+func (e *testEnv) getWithToken(url, token string) (*http.Response, []byte) {
+	e.t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return resp, body
+}
+
+func (e *testEnv) getPublicRosters(query, token string) (int, rosterListResp) {
+	e.t.Helper()
+	resp, body := e.getWithToken(e.srv.URL+"/api/rosters"+query, token)
 	var out rosterListResp
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.Unmarshal(body, &out)
 	return resp.StatusCode, out
 }
 
@@ -145,11 +180,18 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("invalid kind status=%d, want 400", st)
 	}
 
-	// 公开列表必须带 school，且只能看到本校名单
-	if st, _ := env.getPublicRosters(""); st != http.StatusBadRequest {
-		t.Fatalf("public list without school status=%d, want 400", st)
+	tokenA := env.tokenForSchool("椒江二职")
+	tokenB := env.tokenForSchool("临海职校")
+	// 名单接口必须带机房令牌
+	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("椒江二职"), ""); st != http.StatusUnauthorized {
+		t.Fatalf("public list without token status=%d, want 401", st)
 	}
-	st, listOut := env.getPublicRosters("?school=" + url.QueryEscape("椒江二职"))
+	// 不传 school 时使用令牌绑定学校
+	st, listOut := env.getPublicRosters("", tokenA)
+	if st != 200 || len(listOut.Data.Rosters) != 2 {
+		t.Fatalf("public list with token unexpected: status=%d out=%+v", st, listOut)
+	}
+	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("椒江二职"), tokenA)
 	if st != 200 || listOut.Code != 0 || len(listOut.Data.Rosters) != 2 {
 		t.Fatalf("public rosters unexpected: status=%d out=%+v", st, listOut)
 	}
@@ -169,21 +211,23 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("uploaded roster not in public list: %+v", listOut.Data.Rosters)
 	}
 
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("椒江二职") + "&kind=teacher")
+	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("椒江二职")+"&kind=teacher", tokenA)
 	if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != teacherID {
 		t.Fatalf("teacher rosters unexpected: status=%d out=%+v", st, listOut)
 	}
-	if st, _ := env.getPublicRosters("?school=" + url.QueryEscape("椒江二职") + "&kind=bad"); st != http.StatusBadRequest {
+	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("椒江二职")+"&kind=bad", tokenA); st != http.StatusBadRequest {
 		t.Fatalf("invalid kind list status=%d, want 400", st)
 	}
-	// 教师名单全局可见，其他学校拉取时也能看到
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("临海职校") + "&kind=student")
+	// 其他学校只能拉取自己学校的名单
+	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("临海职校")+"&kind=student", tokenB)
 	if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != otherID {
 		t.Fatalf("other school rosters unexpected: status=%d out=%+v", st, listOut)
 	}
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("不存在的学校") + "&kind=student")
-	if st != 200 || len(listOut.Data.Rosters) != 0 {
-		t.Fatalf("unknown school rosters unexpected: status=%d out=%+v", st, listOut)
+	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("临海职校")+"&kind=student", tokenA); st != http.StatusForbidden {
+		t.Fatalf("cross-school roster access status=%d, want 403", st)
+	}
+	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("不存在的学校")+"&kind=student", tokenA); st != http.StatusForbidden {
+		t.Fatalf("unknown school rosters status=%d, want 403", st)
 	}
 
 	// 管理端列表（全部，含学校字段）
@@ -196,18 +240,22 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("admin filtered rosters unexpected: %v", out["data"])
 	}
 
-	// 公开下载
-	resp, err := http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
+	// 名单下载同样需要令牌且仅限本校
+	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("download without token status=%d, want 401", resp.StatusCode)
 	}
-	got, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenB); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-school download status=%d, want 403", resp.StatusCode)
+	}
+	resp, got := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenA)
 	if resp.StatusCode != 200 || !bytes.Equal(got, csvData) {
 		t.Fatalf("download status=%d body=%q", resp.StatusCode, got)
 	}
 	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
+	}
+	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+teacherID+"/download", tokenB); resp.StatusCode != 200 {
+		t.Fatalf("global teacher roster download status=%d, want 200", resp.StatusCode)
 	}
 
 	// 学校改名同步到名单
@@ -215,7 +263,7 @@ func TestRosterLibrary(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("rename school status=%d out=%v", st, out)
 	}
-	st, listOut = env.getPublicRosters("?school=" + url.QueryEscape("新学校"))
+	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("新学校"), tokenA)
 	if st != 200 || len(listOut.Data.Rosters) != 2 {
 		t.Fatalf("rosters after rename unexpected: status=%d out=%+v", st, listOut)
 	}
@@ -234,17 +282,14 @@ func TestRosterLibrary(t *testing.T) {
 	if st, out := env.adminJSON("DELETE", "/api/admin/rosters/"+rosterID, nil); st != http.StatusOK {
 		t.Fatalf("delete status=%d out=%v", st, out)
 	}
-	resp, err = http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	resp, _ = env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenA)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("download after delete status=%d, want 404", resp.StatusCode)
 	}
 	if st, out := env.adminJSON("DELETE", "/api/admin/rosters/"+teacherID, nil); st != http.StatusOK {
 		t.Fatalf("delete teacher roster status=%d out=%v", st, out)
 	}
+	env.deleteTokensForSchool("新学校")
 	if st, out := env.adminJSON("DELETE", "/api/admin/schools/"+url.QueryEscape("新学校"), nil); st != http.StatusOK {
 		t.Fatalf("delete school after rosters removed status=%d out=%v", st, out)
 	}
@@ -278,7 +323,7 @@ func TestTeacherRosterGlobal(t *testing.T) {
 	}
 	// 每所学校拉取教师名单都能看到同一份全局名单
 	for _, school := range []string{"椒江二职", "临海职校"} {
-		st, listOut := env.getPublicRosters("?school=" + url.QueryEscape(school) + "&kind=teacher")
+		st, listOut := env.getPublicRosters("?school="+url.QueryEscape(school)+"&kind=teacher", env.tokenForSchool(school))
 		if st != 200 || len(listOut.Data.Rosters) != 2 {
 			t.Fatalf("public teacher rosters for %s unexpected: status=%d out=%+v", school, st, listOut)
 		}
@@ -296,6 +341,7 @@ func TestTeacherRosterGlobal(t *testing.T) {
 		}
 	}
 	// 教师名单不受学校删除限制
+	env.deleteTokensForSchool("椒江二职")
 	if st, out := env.adminJSON("DELETE", "/api/admin/schools/"+url.QueryEscape("椒江二职"), nil); st != http.StatusOK {
 		t.Fatalf("delete school without student rosters status=%d out=%v", st, out)
 	}
@@ -420,6 +466,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	env := setup(t)
 	env.login()
 	env.createSchool("椒江二职")
+	token := env.tokenForSchool("椒江二职")
 
 	csvData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机2班\n")
 	st, out := env.uploadRoster("椒江二职", "", "全校学生名单.csv", csvData)
@@ -477,12 +524,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	}
 
 	// 名单文件内容已同步
-	resp, err := http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_, body := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", token)
 	text := string(body)
 	for _, want := range []string{"张三丰", "王五", "S003", "2号机房"} {
 		if !strings.Contains(text, want) {
@@ -495,12 +537,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("delete entry status=%d out=%v", st, out)
 	}
-	resp, err = http.Get(env.srv.URL + "/api/rosters/" + rosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", token)
 	if strings.Contains(string(body), "王五") {
 		t.Fatalf("deleted entry still in roster file: %s", body)
 	}
@@ -550,12 +587,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	}
 
 	// 教师名单文件同步更新
-	resp, err = http.Get(env.srv.URL + "/api/rosters/" + teacherRosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+teacherRosterID+"/download", token)
 	if !strings.Contains(string(body), "孙老师改") || !strings.Contains(string(body), examNo) {
 		t.Fatalf("teacher roster file not synced: %s", body)
 	}
@@ -565,6 +597,7 @@ func TestRosterEntryBatchDelete(t *testing.T) {
 	env := setup(t)
 	env.login()
 	env.createSchool("椒江二职")
+	token := env.tokenForSchool("椒江二职")
 
 	studentData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机1班\nS003,王五,计算机2班\n")
 	st, out := env.uploadRoster("椒江二职", "student", "学生名单.csv", studentData)
@@ -634,22 +667,12 @@ func TestRosterEntryBatchDelete(t *testing.T) {
 	}
 
 	// 两份名单文件均同步重写
-	resp, err := http.Get(env.srv.URL + "/api/rosters/" + studentRosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_, body := env.getWithToken(env.srv.URL+"/api/rosters/"+studentRosterID+"/download", token)
 	text := string(body)
 	if strings.Contains(text, "张三") || strings.Contains(text, "王五") || !strings.Contains(text, "李四") {
 		t.Fatalf("student roster file not synced after batch delete: %s", text)
 	}
-	resp, err = http.Get(env.srv.URL + "/api/rosters/" + teacherRosterID + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+teacherRosterID+"/download", token)
 	text = string(body)
 	if strings.Contains(text, "钱老师") || !strings.Contains(text, "孙老师") {
 		t.Fatalf("teacher roster file not synced after batch delete: %s", text)
