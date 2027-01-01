@@ -36,10 +36,10 @@ export function installNaive(app: App) {
 
 export const themeOverrides: GlobalThemeOverrides = {
   common: {
-    primaryColor: '#2563eb',
-    primaryColorHover: '#1d4ed8',
-    primaryColorPressed: '#1e40af',
-    primaryColorSuppl: '#2563eb',
+    primaryColor: '#7c3aed',
+    primaryColorHover: '#6d28d9',
+    primaryColorPressed: '#5b21b6',
+    primaryColorSuppl: '#7c3aed',
     borderRadius: '8px',
     fontFamily: '"Microsoft YaHei", "PingFang SC", system-ui, -apple-system, "Segoe UI", sans-serif',
     fontSize: '14px',
