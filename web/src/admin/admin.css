@@ -42,11 +42,15 @@
 .form-row > .ctl { flex: 1; min-width: 220px; }
 .form-hint { color: var(--muted); font-size: 12px; }
 
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap table { width: 100%; }
+.table-wrap th, .table-wrap td { white-space: nowrap; }
 .table-wrap tr.selected td { background: #f0f9f4; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .nowrap { white-space: nowrap; }
 .break { word-break: break-all; }
+.table-wrap td.wrap-cell { white-space: normal; width: 220px; min-width: 180px; max-width: 340px; overflow-wrap: anywhere; word-break: break-word; }
+.table-wrap td.break { white-space: normal; word-break: break-all; width: 220px; min-width: 160px; max-width: 260px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 
 tr td.school-cell { background: #f8fafc; border-right: 1px solid var(--line); vertical-align: top; }
@@ -95,9 +99,6 @@ pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8p
   .toolbar > .n-input, .toolbar > .n-select, .toolbar > .n-input-number { width: 100% !important; flex: 1 1 100%; }
   .toolbar .grow { display: none; }
   .toolbar > .n-button { flex: 1 1 auto; }
-  .table-wrap { -webkit-overflow-scrolling: touch; }
-  .table-wrap table { width: max-content; min-width: 100%; }
-  .table-wrap th, .table-wrap td { white-space: nowrap; }
   .pagination { flex-wrap: wrap; }
   .n-modal .row > .n-input,
   .n-modal .row > .n-select,

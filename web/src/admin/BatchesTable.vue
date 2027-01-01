@@ -38,7 +38,7 @@
           <td>{{ b.ignored }}</td>
           <td class="mono">{{ b.remote_ip }}</td>
           <td class="mono break">{{ b.batch_id }}</td>
-          <td>{{ b.error }}</td>
+          <td class="wrap-cell">{{ b.error }}</td>
         </tr>
         <tr v-if="!list || list.length === 0"><td colspan="15" class="empty">暂无上报批次</td></tr>
       </tbody>

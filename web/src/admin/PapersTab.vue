@@ -34,7 +34,7 @@
             <tbody>
               <tr v-for="(p, idx) in papers" :key="p.id">
                 <td class="muted">{{ idx + 1 }}</td>
-                <td>
+                <td class="wrap-cell">
                   <strong>{{ p.title }}</strong>
                   <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
                 </td>

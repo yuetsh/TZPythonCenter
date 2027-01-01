@@ -28,7 +28,7 @@
               <td class="muted">{{ (filter.page - 1) * filter.pageSize + idx + 1 }}</td>
               <td>{{ r.school || '—' }}</td>
               <td>{{ r.room_name || r.room_id }}</td>
-              <td>{{ r.exam_title || r.exam_id }}</td>
+              <td class="wrap-cell">{{ r.exam_title || r.exam_id }}</td>
               <td>{{ r.session_name || r.session_id || '—' }}</td>
               <td class="mono">{{ r.exam_no }}</td>
               <td>{{ r.name }}</td>

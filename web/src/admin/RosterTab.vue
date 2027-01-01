@@ -159,7 +159,7 @@
             <tr v-for="(r, idx) in list" :key="r.id">
               <td class="muted">{{ idx + 1 }}</td>
               <td><b>{{ schoolLabel(r.school) }}</b></td>
-              <td>{{ r.title }}</td>
+              <td class="wrap-cell">{{ r.title }}</td>
               <td class="break">{{ r.filename }}</td>
               <td class="nowrap">{{ fmtSize(r.size) }}</td>
               <td class="nowrap">{{ fmtDateTime(r.updated_at) }}</td>
