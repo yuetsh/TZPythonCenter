@@ -560,3 +560,98 @@ func TestRosterEntryCRUD(t *testing.T) {
 		t.Fatalf("teacher roster file not synced: %s", body)
 	}
 }
+
+func TestRosterEntryBatchDelete(t *testing.T) {
+	env := setup(t)
+	env.login()
+	env.createSchool("椒江二职")
+
+	studentData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机1班\nS003,王五,计算机2班\n")
+	st, out := env.uploadRoster("椒江二职", "student", "学生名单.csv", studentData)
+	if st != http.StatusOK {
+		t.Fatalf("upload student roster status=%d out=%v", st, out)
+	}
+	studentRosterID := out["data"].(map[string]any)["id"].(string)
+
+	teacherData := []byte("学校,姓名\n椒江二职,钱老师\n椒江二职,孙老师\n")
+	st, out = env.uploadRoster("", "teacher", "教师名单.csv", teacherData)
+	if st != http.StatusOK {
+		t.Fatalf("upload teacher roster status=%d out=%v", st, out)
+	}
+	teacherRosterID := out["data"].(map[string]any)["id"].(string)
+
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=student", nil)
+	studentEntries := out["data"].([]any)
+	if len(studentEntries) != 3 {
+		t.Fatalf("student entries len=%d, want 3", len(studentEntries))
+	}
+	studentIDs := map[string]int64{}
+	for _, it := range studentEntries {
+		e := it.(map[string]any)
+		studentIDs[e["name"].(string)] = int64(e["id"].(float64))
+	}
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher", nil)
+	teacherEntries := out["data"].([]any)
+	if len(teacherEntries) != 2 {
+		t.Fatalf("teacher entries len=%d, want 2", len(teacherEntries))
+	}
+	teacherIDs := map[string]int64{}
+	for _, it := range teacherEntries {
+		e := it.(map[string]any)
+		teacherIDs[e["name"].(string)] = int64(e["id"].(float64))
+	}
+
+	// 空列表 / 无效参数
+	if st, _ := env.adminJSON("POST", "/api/admin/roster-entries/batch-delete", map[string]any{"ids": []int64{}}); st != http.StatusBadRequest {
+		t.Fatalf("batch delete empty status=%d, want 400", st)
+	}
+	if st, _ := env.adminJSON("POST", "/api/admin/roster-entries/batch-delete", map[string]any{}); st != http.StatusBadRequest {
+		t.Fatalf("batch delete missing ids status=%d, want 400", st)
+	}
+
+	// 一次跨多份名单批量删除，重复 ID 与不存在的 ID 不影响结果
+	ids := []int64{
+		studentIDs["张三"], studentIDs["王五"], studentIDs["张三"],
+		teacherIDs["钱老师"], 999999,
+	}
+	st, out = env.adminJSON("POST", "/api/admin/roster-entries/batch-delete", map[string]any{"ids": ids})
+	if st != http.StatusOK {
+		t.Fatalf("batch delete status=%d out=%v", st, out)
+	}
+	if deleted, ok := out["data"].(map[string]any)["deleted"].(float64); !ok || int(deleted) != 3 {
+		t.Fatalf("batch delete deleted=%v, want 3", out["data"])
+	}
+
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=student", nil)
+	leftStudents := out["data"].([]any)
+	if len(leftStudents) != 1 || leftStudents[0].(map[string]any)["name"] != "李四" {
+		t.Fatalf("student entries after batch delete unexpected: %v", out["data"])
+	}
+	_, out = env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher", nil)
+	leftTeachers := out["data"].([]any)
+	if len(leftTeachers) != 1 || leftTeachers[0].(map[string]any)["name"] != "孙老师" {
+		t.Fatalf("teacher entries after batch delete unexpected: %v", out["data"])
+	}
+
+	// 两份名单文件均同步重写
+	resp, err := http.Get(env.srv.URL + "/api/rosters/" + studentRosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	text := string(body)
+	if strings.Contains(text, "张三") || strings.Contains(text, "王五") || !strings.Contains(text, "李四") {
+		t.Fatalf("student roster file not synced after batch delete: %s", text)
+	}
+	resp, err = http.Get(env.srv.URL + "/api/rosters/" + teacherRosterID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	text = string(body)
+	if strings.Contains(text, "钱老师") || !strings.Contains(text, "孙老师") {
+		t.Fatalf("teacher roster file not synced after batch delete: %s", text)
+	}
+}

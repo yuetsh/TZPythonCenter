@@ -112,6 +112,7 @@ func (s *Server) routes() {
 			r.Post("/rosters", s.adminUploadRoster)
 			r.Get("/roster-entries", s.adminListRosterEntries)
 			r.Post("/roster-entries", s.adminCreateRosterEntry)
+			r.Post("/roster-entries/batch-delete", s.adminBatchDeleteRosterEntries)
 			r.Put("/roster-entries/{id}", s.adminUpdateRosterEntry)
 			r.Delete("/roster-entries/{id}", s.adminDeleteRosterEntry)
 			r.Get("/student-report-status", s.adminStudentReportStatus)

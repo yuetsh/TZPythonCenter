@@ -51,6 +51,12 @@
         <n-select v-if="showClass" v-model:value="filterClass" :options="filterClassOptions" style="width: 180px" />
         <n-input v-model:value="filterQuery" placeholder="姓名 / 准考证号 / 班级" clearable style="width: 220px" />
         <span class="grow"></span>
+        <template v-if="selectedIds.size > 0">
+          <span class="muted">已选 {{ selectedIds.size }} 人</span>
+          <n-button v-if="!allFilteredSelected" size="small" @click="selectAllFiltered">全选筛选结果（{{ filteredEntries.length }}）</n-button>
+          <n-button size="small" @click="clearSelection">取消选择</n-button>
+          <n-button size="small" type="error" :loading="batchDeleting" :disabled="batchDeleting" @click="removeSelected">批量删除</n-button>
+        </template>
         <n-button size="small" @click="load">刷新</n-button>
       </div>
 
@@ -61,6 +67,9 @@
         <table>
           <thead>
             <tr>
+              <th style="width: 36px">
+                <n-checkbox :checked="pageAllChecked" :indeterminate="pageSomeChecked" @update:checked="togglePage" />
+              </th>
               <th>学校</th>
               <th v-if="showClass">班级</th>
               <th>姓名</th>
@@ -70,7 +79,10 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(e, idx) in pagedEntries" :key="e.id || idx">
+            <tr v-for="(e, idx) in pagedEntries" :key="e.id || idx" :class="{ selected: selectedIds.has(e.id) }">
+              <td>
+                <n-checkbox :checked="selectedIds.has(e.id)" @update:checked="(v) => toggleOne(e.id, !!v)" />
+              </td>
               <td><b>{{ schoolLabel(e.school) }}</b></td>
               <td v-if="showClass">{{ e.class_name || '—' }}</td>
               <td>{{ e.name || '—' }}</td>
@@ -188,6 +200,8 @@ const page = ref(1)
 const showFiles = ref(false)
 const showEntry = ref(false)
 const entrySaving = ref(false)
+const batchDeleting = ref(false)
+const selectedIds = ref<Set<number>>(new Set())
 const editingId = ref<number | null>(null)
 const entryForm = reactive({ school: '', class_name: '', name: '', exam_no: '', room_id: '' })
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -243,8 +257,40 @@ const classCount = computed(() => new Set(bySchool.value.map((e) => e.class_name
 const pages = computed(() => Math.max(1, Math.ceil(filteredEntries.value.length / PAGE_SIZE)))
 const pagedEntries = computed(() => filteredEntries.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
 
+const pageSelectedCount = computed(() => pagedEntries.value.filter((e) => selectedIds.value.has(e.id)).length)
+const pageAllChecked = computed(() => pagedEntries.value.length > 0 && pageSelectedCount.value === pagedEntries.value.length)
+const pageSomeChecked = computed(() => pageSelectedCount.value > 0 && pageSelectedCount.value < pagedEntries.value.length)
+const allFilteredSelected = computed(
+  () => filteredEntries.value.length > 0 && filteredEntries.value.every((e) => selectedIds.value.has(e.id)),
+)
+
+function toggleOne(id: number, checked: boolean) {
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  selectedIds.value = next
+}
+
+function togglePage(checked: boolean) {
+  const next = new Set(selectedIds.value)
+  for (const e of pagedEntries.value) {
+    if (checked) next.add(e.id)
+    else next.delete(e.id)
+  }
+  selectedIds.value = next
+}
+
+function selectAllFiltered() {
+  selectedIds.value = new Set(filteredEntries.value.map((e) => e.id))
+}
+
+function clearSelection() {
+  selectedIds.value = new Set()
+}
+
 watch([filterSchool, filterClass, filterQuery], () => {
   page.value = 1
+  clearSelection()
 })
 watch(filterSchool, () => {
   filterClass.value = ALL
@@ -264,6 +310,10 @@ async function load() {
     list.value = rosterList || []
     schools.value = schoolList || []
     entries.value = entryList || []
+    // 移除已不存在的记录（例如被删除或名单文件被删后），避免误删残留选择
+    const existing = new Set(entries.value.map((e) => e.id))
+    const kept = [...selectedIds.value].filter((id) => existing.has(id))
+    if (kept.length !== selectedIds.value.size) selectedIds.value = new Set(kept)
     if (!uploadSchool.value || !schools.value.some((s) => s.name === uploadSchool.value)) {
       uploadSchool.value = schools.value.length ? schools.value[0].name : null
     }
@@ -349,6 +399,23 @@ async function removeEntry(e: any) {
   }
 }
 
+async function removeSelected() {
+  const ids = [...selectedIds.value]
+  if (ids.length === 0 || batchDeleting.value) return
+  if (!(await fb.confirm(`确定删除选中的 ${ids.length} 名${entryLabel.value}吗？删除后会同步更新名单文件。`))) return
+  batchDeleting.value = true
+  try {
+    const res = await adminApi<{ deleted?: number }>('POST', '/api/admin/roster-entries/batch-delete', { ids })
+    fb.ok(`已删除 ${res?.deleted ?? ids.length} 条记录，名单文件已同步`)
+    clearSelection()
+    await load()
+  } catch (err: any) {
+    fb.error(err.message || '批量删除失败')
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
 function triggerUpload() {
   if (!isTeacher.value && (schools.value.length === 0 || !uploadSchool.value)) {
     fb.error('请先选择所属学校')
@@ -406,6 +473,7 @@ watch(
     filterQuery.value = ''
     page.value = 1
     showFiles.value = false
+    clearSelection()
     load()
   },
 )

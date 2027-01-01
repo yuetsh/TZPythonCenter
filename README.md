@@ -228,7 +228,7 @@ GET /api/rosters/{id}/download                       # 下载名单原始文件�
 - **学生名单库 / 教师名单库**：按学校上传/下载/删除学生名单与教师名单（`.csv` / `.json` / `.xlsx`），教师机按本机学校拉取导入；教师名单支持“上传到全部学校”一次复制到各校
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）
 
-管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在）。
+管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在）。学生/教师名单条目接口：`GET/POST /api/admin/roster-entries`（`kind=student|teacher`，支持 `school`、`q` 筛选）、`PUT/DELETE /api/admin/roster-entries/{id}`、`POST /api/admin/roster-entries/batch-delete`（请求体 `{"ids":[1,2]}`，返回 `{"deleted":2}`），修改后自动重写对应名单文件。
 
 ## 数据目录
 

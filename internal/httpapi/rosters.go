@@ -122,6 +122,22 @@ func (s *Server) adminDeleteRosterEntry(w http.ResponseWriter, r *http.Request) 
 	ok(w, nil)
 }
 
+func (s *Server) adminBatchDeleteRosterEntries(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	deleted, err := s.svc.DeleteRosterEntries(in.IDs)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, map[string]any{"deleted": deleted})
+}
+
 func (s *Server) adminStudentReportStatus(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListStudentReportStatus()
 	if err != nil {

@@ -393,6 +393,84 @@ func (s *Service) DeleteRosterEntry(id int64) error {
 	return s.rebuildRosterContent(rosterID)
 }
 
+// DeleteRosterEntries 批量删除学生/教师记录，并同步重写受影响的名单文件，返回实际删除条数。
+func (s *Service) DeleteRosterEntries(ids []int64) (int64, error) {
+	if err := s.ensureRosterEntries(); err != nil {
+		return 0, err
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	clean := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		clean = append(clean, id)
+	}
+	if len(clean) == 0 {
+		return 0, badRequest("请选择要删除的记录")
+	}
+
+	const chunkSize = 400
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	rosterIDs := map[string]struct{}{}
+	var deleted int64
+	for start := 0; start < len(clean); start += chunkSize {
+		end := start + chunkSize
+		if end > len(clean) {
+			end = len(clean)
+		}
+		chunk := clean[start:end]
+		args := make([]any, len(chunk))
+		marks := make([]string, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+			marks[i] = "?"
+		}
+		in := strings.Join(marks, ",")
+		rows, err := tx.Query(`SELECT DISTINCT roster_id FROM roster_entries WHERE id IN (`+in+`)`, args...)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var rosterID string
+			if err := rows.Scan(&rosterID); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			rosterIDs[rosterID] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		rows.Close()
+		res, err := tx.Exec(`DELETE FROM roster_entries WHERE id IN (`+in+`)`, args...)
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		deleted += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	for rosterID := range rosterIDs {
+		if err := s.rebuildRosterContent(rosterID); err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
 // rebuildRosterContent 按条目表重新生成名单文件内容并更新名单大小与时间。
 // 原文件为 JSON 时仍输出 JSON；其余统一输出带表头的 CSV（原 .xlsx 文件名同步改为 .csv）。
 func (s *Service) rebuildRosterContent(rosterID string) error {

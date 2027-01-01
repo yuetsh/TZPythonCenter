@@ -43,6 +43,7 @@
 .form-hint { color: var(--muted); font-size: 12px; }
 
 .table-wrap { overflow-x: auto; }
+.table-wrap tr.selected td { background: #eff6ff; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .nowrap { white-space: nowrap; }
 .break { word-break: break-all; }
