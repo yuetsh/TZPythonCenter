@@ -5,7 +5,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -57,10 +56,6 @@ func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAn
 
 // publicPaperAnswers 供教师机考后凭上报令牌获取试卷答案用于本地判分。
 func (s *Server) publicPaperAnswers(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
-		fail(w, http.StatusUnauthorized, 40100, "请提供机房上报令牌")
-		return
-	}
 	if _, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil); err != nil {
 		s.respondErr(w, err)
 		return

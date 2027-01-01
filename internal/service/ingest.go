@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
-	"sync"
 
 	"tzpythoncenter/internal/auth"
 	"tzpythoncenter/internal/model"
@@ -23,10 +22,21 @@ type ReportToken struct {
 	Enabled    bool   `json:"enabled"`
 	CreatedAt  string `json:"created_at"`
 	LastUsedAt string `json:"last_used_at"`
+
+	Bound        bool   `json:"bound"`
+	BoundAt      string `json:"bound_at"`
+	BoundName    string `json:"bound_name"`
+	BoundIP      string `json:"bound_ip"`
+	PendingCount int    `json:"pending_count"`
 }
 
 func (s *Service) ListTokens() ([]ReportToken, error) {
-	rows, err := s.db.Query(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens ORDER BY id DESC`)
+	rows, err := s.db.Query(`SELECT t.id, t.name, t.token, t.room_id, t.school, t.room_name, t.enabled, t.created_at, t.last_used_at,
+		COALESCE((SELECT b.decided_at FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
+		COALESCE((SELECT b.client_name FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
+		COALESCE((SELECT b.client_ip FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
+		(SELECT COUNT(*) FROM room_bindings b WHERE b.token_id=t.id AND b.status='pending')
+		FROM report_tokens t ORDER BY t.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -35,10 +45,12 @@ func (s *Service) ListTokens() ([]ReportToken, error) {
 	for rows.Next() {
 		var t ReportToken
 		var enabled int
-		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt,
+			&t.BoundAt, &t.BoundName, &t.BoundIP, &t.PendingCount); err != nil {
 			return nil, err
 		}
 		t.Enabled = enabled == 1
+		t.Bound = t.BoundAt != ""
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -152,6 +164,7 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	if _, err := s.db.Exec(`UPDATE report_batches SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
 		return ReportToken{}, err
 	}
+	_, _ = s.db.Exec(`UPDATE room_bindings SET school=?, room_name=? WHERE token_id=?`, school, roomName, id)
 	t.School = school
 	t.RoomName = roomName
 	t.Enabled = enabled == 1
@@ -159,6 +172,7 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 }
 
 func (s *Service) DeleteToken(id int64) error {
+	_, _ = s.db.Exec(`DELETE FROM room_bindings WHERE token_id=?`, id)
 	res, err := s.db.Exec(`DELETE FROM report_tokens WHERE id=?`, id)
 	if err != nil {
 		return err
@@ -169,15 +183,11 @@ func (s *Service) DeleteToken(id int64) error {
 	return nil
 }
 
-var reportRoomMu sync.Mutex
-
-// AuthenticateReport 识别上报机房：
-//   - 携带 Authorization: Bearer <token> 时按原令牌方式鉴权（若带 X-Signature 同时校验 HMAC-SHA256）；
-//   - 未携带令牌时按请求体里的学校、机房名称识别机房，首次出现自动建档。
+// AuthenticateReport 按 Authorization: Bearer <token> 鉴权上报机房（令牌由机房绑定确认后下发给教师机）。
 func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byte) (*ReportToken, error) {
 	authHeader = strings.TrimSpace(authHeader)
 	if authHeader == "" {
-		return s.resolveRoomByInfo(rawBody)
+		return nil, unauthorized("缺少上报令牌：请先在教师机完成机房绑定")
 	}
 	const prefix = "bearer "
 	if len(authHeader) <= len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
@@ -192,13 +202,13 @@ func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byt
 	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE token=?`, plain).
 		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
 	if err == sql.ErrNoRows {
-		return nil, unauthorized("上报令牌无效")
+		return nil, unauthorized("上报令牌无效，请重新绑定机房")
 	}
 	if err != nil {
 		return nil, err
 	}
 	if enabled != 1 {
-		return nil, unauthorized("上报令牌已停用")
+		return nil, unauthorized("该机房已被停用")
 	}
 	if sig := strings.TrimSpace(sigHeader); sig != "" {
 		mac := hmac.New(sha256.New, []byte(t.Token))
@@ -207,71 +217,6 @@ func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byt
 		if !hmac.Equal([]byte(strings.ToLower(sig)), []byte(want)) {
 			return nil, unauthorized("签名校验失败")
 		}
-	}
-	t.Enabled = true
-	_, _ = s.db.Exec(`UPDATE report_tokens SET last_used_at=? WHERE id=?`, nowStr(), t.ID)
-	return &t, nil
-}
-
-// resolveRoomByInfo 按学校 + 机房名称查找机房；不存在时自动创建一个（内部仍生成随机令牌，但教师机无需填写）。
-func (s *Service) resolveRoomByInfo(rawBody []byte) (*ReportToken, error) {
-	var batch model.ReportBatch
-	if err := json.Unmarshal(rawBody, &batch); err != nil {
-		return nil, badRequest("请求数据格式错误")
-	}
-	school := strings.TrimSpace(batch.School)
-	roomName := strings.TrimSpace(batch.RoomName)
-	if school == "" || roomName == "" {
-		return nil, unauthorized("缺少上报凭据：请填写学校名称和机房名称（或配置机房上报码）")
-	}
-	if len(school) > 100 {
-		return nil, badRequest("学校名称过长")
-	}
-	if len(roomName) > 64 {
-		return nil, badRequest("机房名称过长")
-	}
-
-	reportRoomMu.Lock()
-	defer reportRoomMu.Unlock()
-
-	// 首次上报自动登记学校（先有学校，再有学校下的机房）。
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO schools(name, created_at) VALUES(?,?)`, school, nowStr()); err != nil {
-		return nil, err
-	}
-
-	var t ReportToken
-	var enabled int
-	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at
-		FROM report_tokens WHERE school=? AND room_name=? ORDER BY id LIMIT 1`, school, roomName).
-		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
-	if err == sql.ErrNoRows {
-		now := nowStr()
-		t = ReportToken{
-			Name:      strings.TrimSpace(school + " " + roomName),
-			Token:     "auto-" + auth.RandomToken(24),
-			RoomID:    "room-" + auth.RandomToken(4),
-			School:    school,
-			RoomName:  roomName,
-			Enabled:   true,
-			CreatedAt: now,
-		}
-		if len(t.Name) > 64 {
-			t.Name = t.Name[:64]
-		}
-		res, ierr := s.db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, enabled, created_at) VALUES(?,?,?,?,?,1,?)`,
-			t.Name, t.Token, t.RoomID, t.School, t.RoomName, t.CreatedAt)
-		if ierr != nil {
-			return nil, ierr
-		}
-		t.ID, _ = res.LastInsertId()
-		s.logf("免上报码：自动创建机房 %s / %s (room_id=%s)", school, roomName, t.RoomID)
-		return &t, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if enabled != 1 {
-		return nil, unauthorized("该学校机房已被停用")
 	}
 	t.Enabled = true
 	_, _ = s.db.Exec(`UPDATE report_tokens SET last_used_at=? WHERE id=?`, nowStr(), t.ID)

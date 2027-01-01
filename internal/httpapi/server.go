@@ -76,6 +76,8 @@ func (s *Server) routes() {
 	r.Get("/api/papers/{id}/answers", s.publicPaperAnswers)
 	r.Get("/api/rosters", s.publicRosters)
 	r.Get("/api/rosters/{id}/download", s.publicRosterDownload)
+	r.Post("/api/rooms/bind", s.publicBindRoom)
+	r.Post("/api/rooms/bind/status", s.publicBindStatus)
 
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Post("/login", s.adminLogin)
@@ -100,6 +102,10 @@ func (s *Server) routes() {
 			r.Post("/tokens", s.adminCreateToken)
 			r.Put("/tokens/{id}", s.adminUpdateToken)
 			r.Delete("/tokens/{id}", s.adminDeleteToken)
+			r.Post("/tokens/{id}/unbind", s.adminUnbindRoom)
+			r.Get("/room-bindings", s.adminListRoomBindings)
+			r.Post("/room-bindings/{id}/approve", s.adminApproveRoomBinding)
+			r.Post("/room-bindings/{id}/reject", s.adminRejectRoomBinding)
 			r.Post("/uploads", s.adminUploadPaperImage)
 			r.Get("/papers", s.adminListPapers)
 			r.Post("/papers", s.adminUploadPaper)

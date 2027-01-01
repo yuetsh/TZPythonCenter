@@ -83,29 +83,32 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 
 ## 与教师机对接
 
-1. 在教师机管理台「数据中心上报」页中填写：
-   - 上报地址：`http://中心服务器IP:9000/api/report`（默认填入 `https://tzpython.xuyue.cc/api/report`，本地调试可修改）
-   - 学校名称、机房名称：自动从本机学校/本机房设置带出，可按需修改
-   - 机房上报码（可选）：留空为免上报码方式，首次上报时中心会自动在「学校与机房」页面登记该学校及机房（也可由管理员提前先添加学校、再在学校下添加机房）；填写机房上报码则按令牌方式上报，且考后教师机可用它从 `/api/papers/{id}/answers` 取回试卷答案
-   - 上报时机固定为 `after_grading`（阅卷完成后上报，旧配置的 `on_submit` 自动按 `after_grading` 处理）
-2. 教师机在「数据中心上报」页手动点击“立即上报”，每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。后台没有定时自动上报任务。
-3. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件，是否对教师机开放由每份试卷的「允许拉取」开关控制；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）；数据中心修改试卷后，教师机可原地同步更新并在考后取回答案判分。
-4. 名单共享：中心管理台维护 `.csv` / `.json` / `.xlsx` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）。学生名单按学校归属，教师名单库全局共享、不按学校分存（可上传多份，教师机导入时按「学校」列只保留本校教师）；教师机按本机学校拉取名单并导入（教师机未设置本机学校时无法拉取）。
+1. 先在中心管理台「学校与机房」添加学校，并在学校下添加机房（可提前把各校机房建好）。
+2. 教师机首次设置本机学校机房（或在「数据中心上报」页点击“绑定机房”）时，会自动向中心提交机房绑定申请；中心管理台「学校与机房」顶部出现「待确认的机房绑定」，管理员点击“通过”后，教师机自动取得机房令牌，无需分发或填写任何上报码。
+   - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，本地调试可在「数据中心上报」页修改
+   - 绑定确认后，该教师机的成绩上报、拉取试卷/名单与考后取答案都会自动携带机房令牌；解除绑定或重新绑定其他设备会使原教师机令牌失效
+   - 考后取答案（`/api/papers/{id}/answers`）使用同一机房令牌
+3. 教师机在「数据中心上报」页手动点击“立即上报”，每次 POST 一批 JSON；中心返回 2xx 即视为成功，教师机把对应提交标记为已同步。后台没有定时自动上报任务。
+4. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件，是否对教师机开放由每份试卷的「允许拉取」开关控制；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）；数据中心修改试卷后，教师机可原地同步更新并在考后取回答案判分。
+5. 名单共享：中心管理台维护 `.csv` / `.json` / `.xlsx` 名单文件（名单通常不含机房信息；各学校任课老师也参加考试，班级为「教师」）。学生名单按学校归属，教师名单库全局共享、不按学校分存（可上传多份，教师机导入时按「学校」列只保留本校教师）；教师机按本机学校拉取名单并导入（教师机未设置本机学校时无法拉取）。
 
 ### 上报接口
 
 ```
 POST /api/report            （兼容 POST /api/v1/report）
 Content-Type: application/json
-Authorization: Bearer <token>                       （可选；免上报码方式可不带）
+Authorization: Bearer <token>                       （必须；机房绑定确认后由教师机自动携带）
 X-Room-Id: <room_id>
-X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （可选，携带时校验）
+X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 ```
 
-鉴权两种方式：
+鉴权规则：
 
-- **免上报码（推荐）**：不携带 `Authorization`，请求体中必须包含 `school`（学校名称）、`room_name`（机房名称）。中心按「学校 + 机房名称」识别机房，首次上报自动登记（内部仍会生成一条机房记录，但教师机无需填写上报码）；`teacher_name` 为可选字段，旧版教师机带上时会记录该批次的教师姓名。缺学校或机房名称返回 401。
-- **机房上报码（兼容）**：携带 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，其他请求体里的学校/机房字段不覆盖令牌绑定信息。
+- 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体里的学校/机房字段不覆盖令牌绑定信息；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
+- 机房绑定接口（公开，供教师机自动申请绑定）：
+  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?}`，机房需已在中心登记并启用；返回 `{claim_id, poll_token, status:"pending"}`。
+  - `POST /api/rooms/bind/status`：`{claim_id, poll_token}`，返回 `{status, school, room_name, room_id, token?}`；仅管理员确认（`approved`）后返回机房令牌。
+  - 管理端（需管理员会话）：`GET /api/admin/room-bindings`、`POST /api/admin/room-bindings/{id}/approve`（确认并轮换机房令牌）、`POST /api/admin/room-bindings/{id}/reject`、`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
 
 请求体（与教师机 `ReportBatch` 一致）：
 
@@ -191,7 +194,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 ```
 GET /api/papers                      # 仅返回已开启「允许拉取」(public=1) 的试卷元信息（不含文件内容）
 GET /api/papers/{id}/download        # 下载教师机版试卷原始文件（.json / .zip，剔除答案与参考答案，保留程序题测试用例；未公开返回 403）
-GET /api/papers/{id}/answers         # 考后取答案：必须带 Authorization: Bearer <有效上报令牌>
+GET /api/papers/{id}/answers         # 考后取答案：必须带 Authorization: Bearer <有效机房令牌>
 ```
 
 `GET /api/papers/{id}/answers` 响应包含各题 `id`、`type` 以及 `answer`（选择/判断）、`blanks`（填空可接受答案）或 `reference`（程序题参考答案）；缺令牌或令牌无效/停用返回 401。该接口不校验签名，也不校验试卷是否 public 或考试是否结束（考试阶段约束由教师机侧控制）。
@@ -247,7 +250,8 @@ GET /api/rosters/{id}/download                       # 下载名单原始文件�
 - `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
 - `report_batches`：上报批次日志（成功/拒绝）
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
-- `report_tokens`：上报令牌 / 机房
+- `report_tokens`：机房档案与机房令牌
+- `room_bindings`：机房绑定申请与审批记录（待确认/已通过/已拒绝/已吊销）
 - `papers` / `paper_images`：试卷库（试卷原始文件内容存于 `content` BLOB，`public` 控制是否允许教师机拉取）与题干图片
 - `rosters` / `roster_entries`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；学生名单旧数据 `school` 为空显示为“未归属学校”；教师名单为全局共享，`school` 为空显示为“全部学校”）与解析后的可编辑条目
 - `admins` / `sessions`：管理员与会话

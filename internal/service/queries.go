@@ -145,8 +145,9 @@ func (s *Service) ListRooms() ([]RoomInfo, error) {
 	return out, rows.Err()
 }
 
-// DirectoryRoom 是公开的学校/机房目录项，供教师机拉取用于填写上报配置。
+// DirectoryRoom 是公开的学校/机房目录项，供教师机选择并绑定机房。
 type DirectoryRoom struct {
+	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`
 }
@@ -157,8 +158,7 @@ type Directory struct {
 	Rooms   []DirectoryRoom `json:"rooms"`
 }
 
-// Directory 汇总数据中心已登记的学校（含尚未添加机房的学校）与机房，
-// 以及历史上报数据中出现的学校机房，供教师机拉取用于填写上报配置。
+// Directory 汇总数据中心已登记的学校与已启用的机房，供教师机选择并申请绑定。
 func (s *Service) Directory() (Directory, error) {
 	out := Directory{Schools: []string{}, Rooms: []DirectoryRoom{}}
 	seenSchool := map[string]bool{}
@@ -189,26 +189,30 @@ func (s *Service) Directory() (Directory, error) {
 	}
 	srows.Close()
 
-	rows, err := s.db.Query(`SELECT DISTINCT school, room_name FROM (
-		SELECT school, room_name FROM report_tokens WHERE enabled=1 AND school<>'' AND room_name<>''
-		UNION
-		SELECT school, room_name FROM submissions WHERE school<>'' AND room_name<>''
-	) ORDER BY school, room_name`)
+	rows, err := s.db.Query(`SELECT room_id, school, room_name FROM report_tokens
+		WHERE enabled=1 AND school<>'' AND room_name<>'' ORDER BY school, room_name, id`)
 	if err != nil {
 		return Directory{}, err
 	}
 	defer rows.Close()
+	seenRoom := map[string]bool{}
 	for rows.Next() {
-		var school, roomName string
-		if err := rows.Scan(&school, &roomName); err != nil {
+		var roomID, school, roomName string
+		if err := rows.Scan(&roomID, &school, &roomName); err != nil {
 			return Directory{}, err
 		}
+		roomID = strings.TrimSpace(roomID)
 		school = strings.TrimSpace(school)
 		roomName = strings.TrimSpace(roomName)
 		if school == "" || roomName == "" {
 			continue
 		}
-		out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: roomName})
+		key := school + "\x00" + roomName
+		if seenRoom[key] {
+			continue
+		}
+		seenRoom[key] = true
+		out.Rooms = append(out.Rooms, DirectoryRoom{RoomID: roomID, School: school, RoomName: roomName})
 		addSchool(school)
 	}
 	if err := rows.Err(); err != nil {

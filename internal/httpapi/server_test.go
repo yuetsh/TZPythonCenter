@@ -442,27 +442,67 @@ func TestClearAllData(t *testing.T) {
 	}
 }
 
-func TestReportIngestBySchoolRoom(t *testing.T) {
+func TestReportIngestByRoomBinding(t *testing.T) {
 	env := setup(t)
+	if _, err := env.svc.CreateSchool("台州市第一职业技术学校"); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := env.svc.CreateToken("台州市第一职业技术学校", "1号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec := sampleRecord("S100", 1, "2026-12-30T03:00:00Z", 35)
 	rec.ExamID = "e_002"
-	// 不带令牌，仅凭学校+机房名称上报（教师姓名可选）
 	body, err := json.Marshal(model.ReportBatch{
 		School: "台州市第一职业技术学校", RoomName: "1号机房",
-		ExamID: "e_002", BatchID: "batch-free-1", Records: []model.ReportRecord{rec},
+		ExamID: "e_002", BatchID: "batch-bind-1", Records: []model.ReportRecord{rec},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, out := env.postReport(body, "", "", ""); st != http.StatusOK {
-		t.Fatalf("free ingest status = %d %v", st, out)
+	// 未绑定机房、未带令牌，拒绝上报
+	if st, out := env.postReport(body, "", "", ""); st != http.StatusUnauthorized {
+		t.Fatalf("no-token ingest status = %d %v", st, out)
 	}
-	// 同版本重复 -> ignored，且不会重复建机房
-	if _, out := env.postReport(body, "", "", ""); out["data"] != nil {
+
+	ticket, err := env.svc.CreateBindClaim("台州市第一职业技术学校", "1号机房", "", "teacher-pc", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, err := env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
+	if err != nil || bs.Status != "pending" {
+		t.Fatalf("bind status pending = %+v err=%v", bs, err)
+	}
+	if _, err := env.svc.BindClaimStatus(ticket.ClaimID, "wrong-token"); err == nil {
+		t.Fatalf("wrong poll token should fail")
+	}
+	list, err := env.svc.ListRoomBindings()
+	if err != nil || len(list) != 1 || list[0].Status != "pending" {
+		t.Fatalf("bindings = %+v err=%v", list, err)
+	}
+	if err := env.svc.ApproveRoomBinding(list[0].ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	bs, err = env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
+	if err != nil || bs.Status != "approved" || bs.Token == "" {
+		t.Fatalf("bind status approved = %+v err=%v", bs, err)
+	}
+	boundToken := bs.Token
+
+	// 绑定后使用下发的令牌上报成功
+	if st, out := env.postReport(body, boundToken, sign(boundToken, body), ""); st != http.StatusOK {
+		t.Fatalf("bound ingest status = %d %v", st, out)
+	}
+	// 同版本重复 -> ignored
+	if _, out := env.postReport(body, boundToken, sign(boundToken, body), ""); out["data"] != nil {
 		d := out["data"].(map[string]any)
 		if int(d["ignored"].(float64)) != 1 {
 			t.Fatalf("dedup result unexpected: %v", d)
 		}
+	}
+	// 确认绑定前创建的令牌已轮换失效
+	if st, _ := env.postReport(body, initial.Token, sign(initial.Token, body), ""); st != http.StatusUnauthorized {
+		t.Fatalf("old token should be invalidated, status = %d", st)
 	}
 
 	env.login()
@@ -478,36 +518,22 @@ func TestReportIngestBySchoolRoom(t *testing.T) {
 	if got["school"] != "台州市第一职业技术学校" || got["room_name"] != "1号机房" {
 		t.Fatalf("school/room unexpected: %v", got)
 	}
-	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
-	foundBatch := false
-	for _, b := range out["data"].([]any) {
-		bm := b.(map[string]any)
-		if bm["batch_id"] == "batch-free-1" {
-			foundBatch = true
-		}
-	}
-	if !foundBatch {
-		t.Fatalf("batch not recorded: %v", out["data"])
-	}
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
-	if len(out["data"].([]any)) != 1 {
-		t.Fatalf("token list unexpected: %v", out["data"])
+	toks := out["data"].([]any)
+	if len(toks) != 1 || toks[0].(map[string]any)["bound"] != true {
+		t.Fatalf("token binding state unexpected: %v", toks)
 	}
 
-	// 旧方式（令牌）仍可用，且按学校+机房复用同一机房
-	toks := out["data"].([]any)
-	tokMap := toks[0].(map[string]any)
-	tokStr := tokMap["token"].(string)
-	body2, _ := json.Marshal(model.ReportBatch{
-		School: "台州市第一职业技术学校", RoomName: "1号机房", TeacherName: "李老师",
-		ExamID: "e_002", BatchID: "batch-free-2", Records: []model.ReportRecord{sampleRecord("S101", 1, "2026-12-30T03:05:00Z", 20)},
-	})
-	if st, out := env.postReport(body2, tokStr, "", ""); st != http.StatusOK {
-		t.Fatalf("token fallback ingest status = %d %v", st, out)
+	// 解除绑定后原令牌失效，状态变为 revoked
+	if err := env.svc.UnbindRoom(initial.ID, "admin"); err != nil {
+		t.Fatal(err)
 	}
-	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
-	if len(out["data"].([]any)) != 1 {
-		t.Fatalf("token fallback should reuse room, got %v", out["data"])
+	if st, _ := env.postReport(body, boundToken, sign(boundToken, body), ""); st != http.StatusUnauthorized {
+		t.Fatalf("unbound token should be invalid, status = %d", st)
+	}
+	bs, err = env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
+	if err != nil || bs.Status != "revoked" {
+		t.Fatalf("bind status revoked = %+v err=%v", bs, err)
 	}
 }
 
@@ -532,15 +558,12 @@ func TestPublicDirectory(t *testing.T) {
 		t.Fatalf("empty directory unexpected: status=%d out=%+v", resp.StatusCode, out)
 	}
 
-	// 免上报码上报后，中心自动登记学校机房，公开目录可拉取
-	rec := sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35)
-	batch := map[string]any{
-		"school": "台州市第一职业技术学校", "room_name": "1号机房", "teacher_name": "张老师",
-		"exam_id": "e_001", "batch_id": "b-dir", "records": []model.ReportRecord{rec},
+	// 管理员登记学校与机房后，公开目录可拉取（含机房 ID）
+	if _, err := env.svc.CreateSchool("台州市第一职业技术学校"); err != nil {
+		t.Fatal(err)
 	}
-	body, _ := json.Marshal(batch)
-	if st, respOut := env.postReport(body, "", "", "room-1"); st != http.StatusOK {
-		t.Fatalf("no-token ingest status=%d out=%v", st, respOut)
+	if _, err := env.svc.CreateToken("台州市第一职业技术学校", "1号机房", "", ""); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := env.svc.CreateSchool("台州市第二职业技术学校"); err != nil {
 		t.Fatal(err)
@@ -564,6 +587,9 @@ func TestPublicDirectory(t *testing.T) {
 	}
 	if len(out.Data.Rooms) != 2 || out.Data.Rooms[0].RoomName != "1号机房" || out.Data.Rooms[1].RoomName != "2号机房" {
 		t.Fatalf("rooms = %+v", out.Data.Rooms)
+	}
+	if out.Data.Rooms[0].RoomID == "" || out.Data.Rooms[1].RoomID == "" || out.Data.Rooms[0].RoomID == out.Data.Rooms[1].RoomID {
+		t.Fatalf("room ids unexpected: %+v", out.Data.Rooms)
 	}
 }
 
@@ -683,5 +709,69 @@ func TestReportSessionDistinctAndFilter(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("batch session not recorded: %v", out["data"])
+	}
+}
+
+func TestHTTPRoomBindingFlow(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.CreateToken("测试学校", "1号机房", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	postJSON := func(path string, payload any, out any) int {
+		b, _ := json.Marshal(payload)
+		resp, err := http.Post(env.srv.URL+path, "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if out != nil {
+			_ = json.NewDecoder(resp.Body).Decode(out)
+		}
+		return resp.StatusCode
+	}
+	var bindOut struct {
+		Code int `json:"code"`
+		Data struct {
+			ClaimID   string `json:"claim_id"`
+			PollToken string `json:"poll_token"`
+			Status    string `json:"status"`
+		} `json:"data"`
+	}
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-1"}, &bindOut); st != 200 || bindOut.Data.Status != "pending" || bindOut.Data.ClaimID == "" || bindOut.Data.PollToken == "" {
+		t.Fatalf("bind status=%d out=%+v", st, bindOut)
+	}
+	var statusOut struct {
+		Code int `json:"code"`
+		Data struct {
+			Status string `json:"status"`
+			Token  string `json:"token"`
+		} `json:"data"`
+	}
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "pending" || statusOut.Data.Token != "" {
+		t.Fatalf("status pending=%d out=%+v", st, statusOut)
+	}
+
+	env.login()
+	_, list := env.adminJSON("GET", "/api/admin/room-bindings", nil)
+	items := list["data"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["status"] != "pending" {
+		t.Fatalf("bindings=%v", items)
+	}
+	id := int(items[0].(map[string]any)["id"].(float64))
+	if st, out := env.adminJSON("POST", "/api/admin/room-bindings/"+itoa(id)+"/approve", nil); st != 200 {
+		t.Fatalf("approve status=%d out=%v", st, out)
+	}
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" {
+		t.Fatalf("status approved=%d out=%+v", st, statusOut)
+	}
+	if st, out := env.adminJSON("POST", "/api/admin/tokens/1/unbind", nil); st != 200 {
+		t.Fatalf("unbind status=%d out=%v", st, out)
+	}
+	statusOut.Data.Token = ""
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "revoked" || statusOut.Data.Token != "" {
+		t.Fatalf("status revoked=%d out=%+v", st, statusOut)
 	}
 }

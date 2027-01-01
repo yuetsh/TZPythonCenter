@@ -115,6 +115,9 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if res.Batches, err = deleteCount(tx, `DELETE FROM report_batches`); err != nil {
 		return ClearResult{}, err
 	}
+	if _, err = deleteCount(tx, `DELETE FROM room_bindings`); err != nil {
+		return ClearResult{}, err
+	}
 	if res.Tokens, err = deleteCount(tx, `DELETE FROM report_tokens`); err != nil {
 		return ClearResult{}, err
 	}
@@ -130,7 +133,7 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if res.Rosters, err = deleteCount(tx, `DELETE FROM rosters`); err != nil {
 		return ClearResult{}, err
 	}
-	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens')`)
+	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens','room_bindings')`)
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, err
 	}

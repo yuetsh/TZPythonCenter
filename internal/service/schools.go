@@ -108,6 +108,9 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 		if _, err := tx.Exec(`UPDATE report_tokens SET school=? WHERE school=?`, newName, oldName); err != nil {
 			return School{}, err
 		}
+		if _, err := tx.Exec(`UPDATE room_bindings SET school=? WHERE school=?`, newName, oldName); err != nil {
+			return School{}, err
+		}
 		if _, err := tx.Exec(`UPDATE submissions SET school=? WHERE school=?`, newName, oldName); err != nil {
 			return School{}, err
 		}
