@@ -508,7 +508,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 		t.Fatalf("delete missing entry status=%d, want 404", st)
 	}
 
-	// 教师名单：上传时无准考证号自动生成 TA+8 位数字
+	// 教师名单：上传时无准考证号自动生成 TA+4 位数字
 	teacherData := []byte("学校,姓名\n椒江二职,钱老师\n")
 	st, out = env.uploadRoster("", "teacher", "任课教师名单.csv", teacherData)
 	if st != http.StatusOK {
@@ -522,8 +522,8 @@ func TestRosterEntryCRUD(t *testing.T) {
 	}
 	teacher := teachers[0].(map[string]any)
 	examNo, _ := teacher["exam_no"].(string)
-	if len(examNo) != 10 || !strings.HasPrefix(examNo, "TA") || strings.Trim(examNo[2:], "0123456789") != "" {
-		t.Fatalf("teacher auto exam_no = %q, want TA+8 digits", examNo)
+	if len(examNo) != 6 || !strings.HasPrefix(examNo, "TA") || strings.Trim(examNo[2:], "0123456789") != "" {
+		t.Fatalf("teacher auto exam_no = %q, want TA+4 digits", examNo)
 	}
 
 	// 新增教师（不填准考证号自动生成）
@@ -535,8 +535,8 @@ func TestRosterEntryCRUD(t *testing.T) {
 	}
 	createdTeacher := out["data"].(map[string]any)
 	createdTeacherID := int64(createdTeacher["id"].(float64))
-	if en, _ := createdTeacher["exam_no"].(string); len(en) != 10 || !strings.HasPrefix(en, "TA") {
-		t.Fatalf("created teacher exam_no = %q, want TA+8 digits", en)
+	if en, _ := createdTeacher["exam_no"].(string); len(en) != 6 || !strings.HasPrefix(en, "TA") {
+		t.Fatalf("created teacher exam_no = %q, want TA+4 digits", en)
 	}
 	// 编辑教师：清空准考证号会按新学校+姓名重新生成
 	st, out = env.adminJSON("PUT", "/api/admin/roster-entries/"+strconv.FormatInt(createdTeacherID, 10), map[string]string{
@@ -545,8 +545,8 @@ func TestRosterEntryCRUD(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("update teacher status=%d out=%v", st, out)
 	}
-	if en, _ := out["data"].(map[string]any)["exam_no"].(string); len(en) != 10 || !strings.HasPrefix(en, "TA") {
-		t.Fatalf("updated teacher exam_no = %q, want TA+8 digits", en)
+	if en, _ := out["data"].(map[string]any)["exam_no"].(string); len(en) != 6 || !strings.HasPrefix(en, "TA") {
+		t.Fatalf("updated teacher exam_no = %q, want TA+4 digits", en)
 	}
 
 	// 教师名单文件同步更新

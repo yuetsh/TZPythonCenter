@@ -40,11 +40,11 @@ type RosterEntryInput struct {
 }
 
 // CenterTeacherExamNo 为教师名单中未提供准考证号的任课老师生成稳定考号：
-// 「TA」+ 8 位数字，总长度与学生准考证号一致（10 位），与教师机生成规则一致。
+// 「TA」+ 4 位数字，与教师机生成规则一致。
 func CenterTeacherExamNo(school, name string) string {
 	sum := sha1.Sum([]byte(strings.TrimSpace(school) + "\x00" + strings.TrimSpace(name)))
-	n := binary.BigEndian.Uint32(sum[:4]) % 100000000
-	return fmt.Sprintf("TA%08d", n)
+	n := binary.BigEndian.Uint32(sum[:4]) % 10000
+	return fmt.Sprintf("TA%04d", n)
 }
 
 func insertRosterEntryTx(tx *sql.Tx, rosterID, kind, rosterSchool, school, className, name, examNo, roomID, now string) error {

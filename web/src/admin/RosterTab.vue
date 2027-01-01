@@ -131,7 +131,7 @@
       <div class="form-row">
         <label>准考证号</label>
         <div class="ctl">
-          <n-input v-model:value="entryForm.exam_no" :maxlength="40" :placeholder="isTeacher ? '留空按学校+姓名自动生成（TA+8 位数字）' : '请输入准考证号'" />
+          <n-input v-model:value="entryForm.exam_no" :maxlength="40" :placeholder="isTeacher ? '留空按学校+姓名自动生成（TA+4 位数字）' : '请输入准考证号'" />
         </div>
       </div>
       <div class="form-row" v-if="!isTeacher">
