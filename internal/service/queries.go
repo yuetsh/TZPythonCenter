@@ -72,21 +72,21 @@ type SubmissionFilter struct {
 }
 
 type Info struct {
-	AppName       string     `json:"app_name"`
-	Version       string     `json:"version"`
-	Schools       int        `json:"schools"`
-	Classes       int        `json:"classes"`
-	Students      int        `json:"students"`
-	Teachers      int        `json:"teachers"`
-	ReportedStudents int     `json:"reported_students"`
+	AppName            string              `json:"app_name"`
+	Version            string              `json:"version"`
+	Schools            int                 `json:"schools"`
+	Classes            int                 `json:"classes"`
+	Students           int                 `json:"students"`
+	Teachers           int                 `json:"teachers"`
+	ReportedStudents   int                 `json:"reported_students"`
 	SchoolStudentStats []SchoolStudentStat `json:"school_student_stats"`
-	Rooms         int        `json:"rooms"`
-	Exams         int        `json:"exams"`
-	Submissions   int        `json:"submissions"`
-	Batches       int        `json:"batches"`
-	Tokens        int        `json:"tokens"`
-	LastReportAt  string     `json:"last_report_at"`
-	RecentBatches []BatchLog `json:"recent_batches"`
+	Rooms              int                 `json:"rooms"`
+	Exams              int                 `json:"exams"`
+	Submissions        int                 `json:"submissions"`
+	Batches            int                 `json:"batches"`
+	Tokens             int                 `json:"tokens"`
+	LastReportAt       string              `json:"last_report_at"`
+	RecentBatches      []BatchLog          `json:"recent_batches"`
 }
 
 func (s *Service) Info(appName string) (Info, error) {

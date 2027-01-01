@@ -7,7 +7,7 @@
       <div class="form-hint" style="margin-bottom: 12px">
         上传 <b>.csv</b>、<b>.json</b> 或 <b>.xlsx</b> {{ label }}文件（单个文件 ≤ 10 MB；{{ note }}）。
         <template v-if="isTeacher">
-          教师名单库只维护一份覆盖全部学校的名单文件，上传后各校教师机可在管理台「{{ pullPath }}」中拉取，导入时按「学校」列只保留本校教师。
+          教师名单库全局共享，不按学校分存；上传后各校教师机可在管理台「{{ pullPath }}」中拉取，导入时按「学校」列只保留本校教师。
         </template>
         <template v-else>
           名单按学校维护，上传后该校教师机可在管理台「{{ pullPath }}」中拉取并导入本机名单。
