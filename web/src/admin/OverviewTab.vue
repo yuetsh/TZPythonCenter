@@ -111,7 +111,7 @@
             <tr
               v-for="c in classGroups"
               :key="c.className"
-              :style="{ cursor: 'pointer', background: detailClass === c.className ? '#ecfdf5' : '' }"
+              :style="{ cursor: 'pointer', background: detailClass === c.className ? '#f0f9f4' : '' }"
               title="点击筛选下方学生明细"
               @click="detailClass = detailClass === c.className ? ALL : c.className"
             >
