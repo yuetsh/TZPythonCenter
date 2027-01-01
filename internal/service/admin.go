@@ -47,8 +47,12 @@ func (s *Service) ResetAdminPassword() (string, error) {
 		return "", err
 	}
 	now := nowStr()
-	if _, err := s.db.Exec(`INSERT INTO admins(username, password_hash, updated_at) VALUES(?,?,?)
-		ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, updated_at=excluded.updated_at`,
+	var dbUser string
+	if err := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE LIMIT 1`, DefaultAdminUser).Scan(&dbUser); err == nil {
+		if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, updated_at=? WHERE username=?`, hash, now, dbUser); err != nil {
+			return "", err
+		}
+	} else if _, err := s.db.Exec(`INSERT INTO admins(username, password_hash, updated_at) VALUES(?,?,?)`,
 		DefaultAdminUser, hash, now); err != nil {
 		return "", err
 	}
@@ -58,14 +62,24 @@ func (s *Service) ResetAdminPassword() (string, error) {
 
 func (s *Service) AdminExists(username string) bool {
 	var n int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, username).Scan(&n)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&n)
 	return n > 0
 }
 
-// CheckAdminLogin 校验管理员账号密码。
+// AdminUsername 返回数据库中实际存储的用户名（用户名不区分大小写）。
+func (s *Service) AdminUsername(username string) string {
+	username = strings.TrimSpace(username)
+	var dbUser string
+	if err := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE LIMIT 1`, username).Scan(&dbUser); err == nil {
+		return dbUser
+	}
+	return username
+}
+
+// CheckAdminLogin 校验管理员账号密码（用户名不区分大小写）。
 func (s *Service) CheckAdminLogin(username, password string) bool {
 	var hash string
-	if err := s.db.QueryRow(`SELECT password_hash FROM admins WHERE username=?`, username).Scan(&hash); err != nil {
+	if err := s.db.QueryRow(`SELECT password_hash FROM admins WHERE username=? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&hash); err != nil {
 		return false
 	}
 	return auth.CheckPassword(hash, password)
@@ -76,8 +90,8 @@ func (s *Service) ChangeAdminPassword(username, oldPassword, newPassword, keepTo
 	if len(newPassword) < 6 {
 		return badRequest("新密码至少 6 位")
 	}
-	var hash string
-	if err := s.db.QueryRow(`SELECT password_hash FROM admins WHERE username=?`, username).Scan(&hash); err != nil {
+	var dbUser, hash string
+	if err := s.db.QueryRow(`SELECT username, password_hash FROM admins WHERE username=? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&dbUser, &hash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return unauthorized("账号不存在")
 		}
@@ -90,10 +104,10 @@ func (s *Service) ChangeAdminPassword(username, oldPassword, newPassword, keepTo
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, updated_at=? WHERE username=?`, newHash, nowStr(), username); err != nil {
+	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, updated_at=? WHERE username=?`, newHash, nowStr(), dbUser); err != nil {
 		return err
 	}
-	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? AND token<>?`, username, keepToken)
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE AND token<>?`, dbUser, keepToken)
 	return nil
 }
 

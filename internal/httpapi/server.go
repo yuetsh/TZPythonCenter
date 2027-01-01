@@ -330,13 +330,14 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearLoginFail(ip)
-	token, err := s.svc.CreateSession("admin", req.Username, adminTTL)
+	username := s.svc.AdminUsername(req.Username)
+	token, err := s.svc.CreateSession("admin", username, adminTTL)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
 	setCookie(w, adminCookie, token, "/", int(adminTTL.Seconds()))
-	ok(w, map[string]any{"username": req.Username, "csrf_token": auth.CSRFForToken(token)})
+	ok(w, map[string]any{"username": username, "csrf_token": auth.CSRFForToken(token)})
 }
 
 func (s *Server) loginLocked(key string) (int, bool) {
