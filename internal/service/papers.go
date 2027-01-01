@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 
 	"tzpythoncenter/internal/auth"
 	"tzpythoncenter/internal/model"
@@ -14,16 +15,18 @@ import (
 
 // Paper 是数据中心试卷库中的一份试卷元信息（不含内容）。
 type Paper struct {
-	ID            string  `json:"id"`
-	Title         string  `json:"title"`
-	Filename      string  `json:"filename"`
-	Size          int64   `json:"size"`
-	DurationMin   int     `json:"duration_min"`
-	QuestionCount int     `json:"question_count"`
-	TotalScore    float64 `json:"total_score"`
-	CreatedAt     string  `json:"created_at"`
-	UpdatedAt     string  `json:"updated_at"`
-	Public        bool    `json:"public"`
+	FullCreditCount int     `json:"full_credit_count,omitempty"`
+	VoidCount       int     `json:"void_count,omitempty"`
+	ID              string  `json:"id"`
+	Title           string  `json:"title"`
+	Filename        string  `json:"filename"`
+	Size            int64   `json:"size"`
+	DurationMin     int     `json:"duration_min"`
+	QuestionCount   int     `json:"question_count"`
+	TotalScore      float64 `json:"total_score"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	Public          bool    `json:"public"`
 }
 
 // PaperDoc 是试卷的结构化内容，用于管理台预览与编辑。
@@ -62,15 +65,21 @@ func sanitizePaperFilename(name string) string {
 	return truncateRunes(name, 200)
 }
 
-func paperCounts(p *model.Paper) (int, float64) {
-	if p == nil {
-		return 0, 0
-	}
+func (p *Paper) countQuestions(questions []model.Question) {
+	p.QuestionCount = len(questions)
+	p.FullCreditCount, p.VoidCount = 0, 0
 	total := 0.0
-	for _, q := range p.Questions {
+	for _, q := range questions {
+		switch q.Scoring {
+		case "void":
+			p.VoidCount++
+			continue
+		case "full_credit":
+			p.FullCreditCount++
+		}
 		total += q.Score
 	}
-	return len(p.Questions), float64(int(total*100+0.5)) / 100
+	p.TotalScore = float64(int(total*100+0.5)) / 100
 }
 
 func (s *Service) loadPaperImages(paperID string) (map[string]PaperImage, error) {
@@ -98,7 +107,7 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 	if err != nil {
 		return Paper{}, badRequest(err.Error())
 	}
-	now := nowStr()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	doc := &PaperDoc{
 		Paper: Paper{
 			ID:          id,
@@ -112,7 +121,7 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 		MultiplePartial: parsed.Paper.MultiplePartial,
 		Questions:       parsed.Paper.Questions,
 	}
-	doc.QuestionCount, doc.TotalScore = paperCounts(&parsed.Paper)
+	doc.countQuestions(doc.Questions)
 	fileData, outName, err := buildPaperFile(doc, parsed.Images, true)
 	if err != nil {
 		return Paper{}, err
@@ -169,7 +178,7 @@ func (s *Service) ListPapers() ([]Paper, error) {
 		p.Public = public == 1
 		if paperJSON != "" {
 			if paper, perr := model.ParsePaper(paperJSON); perr == nil {
-				p.QuestionCount, p.TotalScore = paperCounts(paper)
+				p.countQuestions(paper.Questions)
 			}
 		} else {
 			legacyIDs = append(legacyIDs, legacy{idx: len(list), id: p.ID})
@@ -262,7 +271,7 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 		doc.DurationMin = parsed.DurationMin
 		doc.MultiplePartial = parsed.Paper.MultiplePartial
 		doc.Questions = parsed.Paper.Questions
-		doc.QuestionCount, doc.TotalScore = paperCounts(&parsed.Paper)
+		doc.countQuestions(doc.Questions)
 		fileData, outName, berr := buildPaperFile(&doc, parsed.Images, true)
 		if berr != nil {
 			return nil, berr
@@ -302,7 +311,7 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 	}
 	doc.MultiplePartial = paper.MultiplePartial
 	doc.Questions = paper.Questions
-	doc.QuestionCount, doc.TotalScore = paperCounts(paper)
+	doc.countQuestions(doc.Questions)
 	if doc.Questions == nil {
 		doc.Questions = []model.Question{}
 	}
@@ -446,7 +455,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := nowStr()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	doc := &PaperDoc{
 		Paper: Paper{
 			ID:          id,
@@ -466,7 +475,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	} else {
 		doc.Public = existing.Public
 	}
-	doc.QuestionCount, doc.TotalScore = paperCounts(&paper)
+	doc.countQuestions(doc.Questions)
 	allImages := map[string]PaperImage{}
 	for name := range keep {
 		if img, ok := newImgs[name]; ok {
@@ -539,6 +548,7 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 
 // PaperAnswerItem 是试卷单题的答案信息，供教师机考后获取用于判分。
 type PaperAnswerItem struct {
+	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
 	Answer    json.RawMessage   `json:"answer,omitempty"`
@@ -548,6 +558,7 @@ type PaperAnswerItem struct {
 
 // PaperAnswers 是一份试卷的答案集合。
 type PaperAnswers struct {
+	UpdatedAt string            `json:"updated_at"`
 	PaperID   string            `json:"paper_id"`
 	Questions []PaperAnswerItem `json:"questions"`
 }
@@ -558,9 +569,9 @@ func (s *Service) GetPaperAnswers(id string) (*PaperAnswers, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &PaperAnswers{PaperID: doc.ID, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
+	out := &PaperAnswers{PaperID: doc.ID, UpdatedAt: doc.UpdatedAt, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
 	for _, q := range doc.Questions {
-		item := PaperAnswerItem{ID: q.ID, Type: q.Type}
+		item := PaperAnswerItem{ID: q.ID, Type: q.Type, Scoring: q.Scoring}
 		switch q.Type {
 		case "program":
 			item.Reference = q.Reference

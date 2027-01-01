@@ -80,12 +80,15 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 		}
 		rec := []string{d.School, roomName, d.TeacherName, d.ExamID, d.ExamTitle, d.SessionID, d.SessionName, d.ExamNo, d.Name, d.ClassName, fmtScore(d.TotalScore),
 			fmt.Sprintf("%d", d.Revision), d.SubmittedAt, d.UpdatedAt, d.FirstReceivedAt, d.LastReceivedAt, d.ClientUUID}
-		scoreMap := make(map[string]*float64, len(d.Scores))
+		scoreMap := make(map[string]string, len(d.Scores))
 		for _, sc := range d.Scores {
-			scoreMap[sc.QuestionID] = sc.Score
+			scoreMap[sc.QuestionID] = fmtScore(sc.Score)
+			if sc.Source == "void" {
+				scoreMap[sc.QuestionID] = "作废"
+			}
 		}
 		for _, q := range qids {
-			rec = append(rec, fmtScore(scoreMap[q]))
+			rec = append(rec, scoreMap[q])
 		}
 		_ = w.Write(rec)
 	}

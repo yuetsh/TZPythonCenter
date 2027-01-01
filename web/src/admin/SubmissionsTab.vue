@@ -81,12 +81,15 @@
           <div class="head">
             <b>{{ s.question_id }}</b>
             <span class="muted">题型：{{ s.qtype }}</span>
-            <span>得分：<b>{{ scoreText(s.score) }}</b> / {{ scoreText(s.max_score) }}</span>
-            <span class="muted">来源：{{ s.source || '—' }}</span>
+            <span v-if="s.source === 'void'" class="badge warn">作废</span>
+            <template v-else>
+              <span>得分：<b>{{ scoreText(s.score) }}</b> / {{ scoreText(s.max_score) }}</span>
+              <span v-if="s.source === 'full_credit'" class="badge info">全员给分</span>
+              <span v-else class="muted">来源：{{ s.source || '—' }}</span>
+            </template>
             <span v-if="s.run_status" class="muted">运行：{{ s.run_status }}</span>
-            <span v-if="s.model" class="muted">模型：{{ s.model }}</span>
           </div>
-          <div v-if="s.comment" style="margin-bottom: 6px">评语：{{ s.comment }}</div>
+          <div v-if="s.comment" style="margin-bottom: 6px">判分说明：{{ s.comment }}</div>
           <template v-if="s.stdout">
             <div class="muted">stdout</div>
             <pre>{{ s.stdout }}</pre>

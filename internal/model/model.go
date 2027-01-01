@@ -14,7 +14,6 @@ type ReportScore struct {
 	Stdout     string   `json:"stdout,omitempty"`
 	Stderr     string   `json:"stderr,omitempty"`
 	Comment    string   `json:"comment,omitempty"`
-	Model      string   `json:"model,omitempty"`
 }
 
 type ReportRecord struct {

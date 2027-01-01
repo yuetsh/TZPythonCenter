@@ -38,6 +38,7 @@ func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAn
 		s.respondErr(w, err)
 		return
 	}
+	w.Header().Set("X-Paper-Updated-At", p.UpdatedAt)
 	name := filename
 	if name == "" {
 		name = p.Filename

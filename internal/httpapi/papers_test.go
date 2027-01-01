@@ -158,6 +158,7 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
 	}
 
+	version := resp.Header.Get("X-Paper-Updated-At")
 	// 答案接口需要机房上报令牌，令牌正确时才返回答案
 	answersURL := env.srv.URL + "/api/papers/" + paperID + "/answers"
 	resp, err = http.Get(answersURL)
@@ -179,6 +180,9 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	answerBody, _ := io.ReadAll(resp.Body)
+	if version == "" || !strings.Contains(string(answerBody), `"updated_at":"`+version+`"`) {
+		t.Errorf("download and answers should have the same version: %q %s", version, answerBody)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(answerBody), `"answer":true`) {
 		t.Fatalf("answers with token status=%d body=%s", resp.StatusCode, answerBody)
@@ -525,5 +529,43 @@ func TestPaperPublicSwitch(t *testing.T) {
 	}
 	if st, _ := env.adminJSON("PUT", "/api/admin/papers/nope/public", map[string]any{"public": false}); st != http.StatusNotFound {
 		t.Fatalf("unknown paper status=%d, want 404", st)
+	}
+}
+
+func TestDisputedQuestions(t *testing.T) {
+	env := setup(t)
+	env.login()
+	questions := []map[string]any{
+		{"id": "q1", "type": "judge", "score": 5, "stem": "判断题", "answer": true, "scoring": "void"},
+		{"id": "q2", "type": "judge", "score": 10, "stem": "第二题", "answer": true, "scoring": "full_credit"},
+	}
+	req := map[string]any{"title": "争议题测试", "duration_min": 30, "questions": questions}
+	status, msg := env.adminJSON("POST", "/api/admin/papers/save", req)
+	if status != 200 {
+		t.Fatalf("save: %v", msg)
+	}
+	paper := msg["data"].(map[string]any)
+	if paper["total_score"] != float64(10) || paper["void_count"] != float64(1) || paper["full_credit_count"] != float64(1) {
+		t.Fatalf("wrong totals: %v", paper)
+	}
+	id := paper["id"].(string)
+	meta, data, _, err := env.svc.GetPaperFile(id, false)
+	if err != nil || bytes.Contains(data, []byte(`"answer"`)) || !bytes.Contains(data, []byte(`"scoring": "void"`)) || !bytes.Contains(data, []byte(`"scoring": "full_credit"`)) {
+		t.Fatalf("paper: %s, %v", data, err)
+	}
+	answers, err := env.svc.GetPaperAnswers(id)
+	if err != nil || answers.UpdatedAt != meta.UpdatedAt || len(answers.Questions) != 2 || answers.Questions[0].Scoring != "void" || answers.Questions[1].Scoring != "full_credit" {
+		t.Fatalf("answers: %+v %v", answers, err)
+	}
+	req["id"] = id
+	questions[0]["scoring"] = "invalid"
+	if st, _ := env.adminJSON("POST", "/api/admin/papers/save", req); st != 400 {
+		t.Fatalf("invalid scoring accepted: %d", st)
+	}
+	delete(questions[0], "scoring")
+	delete(questions[1], "scoring")
+	status, msg = env.adminJSON("POST", "/api/admin/papers/save", req)
+	if status != 200 || msg["data"].(map[string]any)["total_score"] != float64(15) {
+		t.Fatalf("restore: %v", msg)
 	}
 }

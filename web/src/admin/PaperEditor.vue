@@ -46,8 +46,14 @@
             <n-select :value="q.type" :options="typeOptions" style="width: 140px" @update:value="(v: string) => changeQType(q, v)" />
             <n-input-number v-model:value="q.score" :min="0.5" :step="0.5" style="width: 120px" />
             <span class="muted">分</span>
+            <span class="scoring-label">争议题处理</span>
+            <n-select v-model:value="q.scoring" class="scoring-select" :options="scoringOptions" style="width: 140px" />
           </div>
         </div>
+        <n-alert v-if="q.scoring" type="warning" :bordered="false" style="margin-bottom: 12px">
+          {{ q.scoring === 'void' ? `本题作废，试卷满分扣除 ${q.score} 分，其他题分值不变。` : `所有交卷学生本题均得 ${q.score} 分，包括本题未作答的学生。` }}
+          保留原题和作答，可恢复正常判分。
+        </n-alert>
 
         <div class="form-row" style="align-items: flex-start">
           <label style="padding-top: 6px">题干（富文本）</label>
@@ -164,7 +170,7 @@
           </div>
           <div class="form-row" style="align-items: flex-start">
             <label style="padding-top: 6px">参考答案 / 评分要点</label>
-            <div class="ctl"><n-input v-model:value="q.reference" type="textarea" :autosize="{ minRows: 4, maxRows: 10 }" placeholder="供 AI 阅卷或人工阅卷参考，不计入学生得分" /></div>
+            <div class="ctl"><n-input v-model:value="q.reference" type="textarea" :autosize="{ minRows: 4, maxRows: 10 }" placeholder="仅供参考，自动判分使用测试用例" /></div>
           </div>
         </template>
       </div>
@@ -215,9 +221,15 @@ const typeOptions = [
   { label: '程序题(Python)', value: 'program' },
 ]
 
+const scoringOptions = [
+  { label: '正常判分', value: '' },
+  { label: '全员给分', value: 'full_credit' },
+  { label: '作废', value: 'void' },
+]
+const originalScoring = new Map<string, string>()
 const totalScore = computed(() => {
   let s = 0
-  for (const q of form.questions) s += Number(q.score) || 0
+  for (const q of form.questions) if (q.scoring !== 'void') s += Number(q.score) || 0
   return Math.round(s * 100) / 100
 })
 
@@ -227,7 +239,7 @@ function typeLabel(t: string) {
 }
 
 function makeQuestion(type: string, id: string): any {
-  const base: any = { _key: ++keySeq, id, type, stem: '', score: type === 'program' ? 20 : 2 }
+  const base: any = { _key: ++keySeq, id, type, scoring: '', stem: '', score: type === 'program' ? 20 : 2 }
   if (type === 'single' || type === 'multiple') {
     base.options = [
       { key: 'A', text: '' },
@@ -375,6 +387,8 @@ async function load() {
       const nq = makeQuestion(q.type, q.id)
       nq.stem = q.stem || ''
       nq.score = q.score
+      nq.scoring = q.scoring || ''
+      originalScoring.set(q.id, nq.scoring)
       if (q.type === 'single' || q.type === 'multiple') {
         nq.options = (q.options || []).map((o: any) => ({ key: o.key, text: o.text }))
         nq.answer = Array.isArray(q.answer) ? q.answer.slice() : []
@@ -382,7 +396,7 @@ async function load() {
         nq.answer = typeof q.answer === 'boolean' ? q.answer : true
       } else if (q.type === 'blank') {
         nq.code_template = q.code_template || ''
-        nq.blanks = (q.blanks || []).map((b: any) => ({ accept: (b.accept || []).slice(), ignore_case: !!b.ignore_case }))
+        nq.blanks = (q.blanks || []).map((b: any) => ({ accept: (b.accept || []).slice(), ignore_case: !!b.ignore_case, trim: b.trim }))
         nq.run_input = q.run_input || ''
         nq.time_limit_ms = q.time_limit_ms || 2000
       } else if (q.type === 'program') {
@@ -417,7 +431,7 @@ async function savePaper() {
     return
   }
   const questions = form.questions.map((q: any) => {
-    const base: any = { id: (q.id || '').trim(), type: q.type, stem: q.stem || '', score: Number(q.score) || 0 }
+    const base: any = { id: (q.id || '').trim(), type: q.type, scoring: q.scoring || undefined, stem: q.stem || '', score: Number(q.score) || 0 }
     if (q.type === 'single' || q.type === 'multiple') {
       base.options = (q.options || []).map((o: any) => ({ key: (o.key || '').trim(), text: (o.text || '').trim() }))
       base.answer = Array.isArray(q.answer) ? q.answer.slice() : []
@@ -425,7 +439,7 @@ async function savePaper() {
       base.answer = q.answer === false ? false : true
     } else if (q.type === 'blank') {
       base.code_template = q.code_template || ''
-      base.blanks = (q.blanks || []).map((b: any) => ({ accept: b.accept || [], ignore_case: !!b.ignore_case }))
+      base.blanks = (q.blanks || []).map((b: any) => ({ accept: b.accept || [], ignore_case: !!b.ignore_case, trim: b.trim }))
       base.run_input = q.run_input || ''
       base.time_limit_ms = Number(q.time_limit_ms) || 2000
     } else if (q.type === 'program') {
@@ -446,6 +460,16 @@ async function savePaper() {
   }
   saving.value = true
   try {
+    const changes: string[] = []
+    questions.forEach((q: any, i: number) => {
+      if ((originalScoring.get(q.id) || '') === (q.scoring || '')) return
+      const label = scoringOptions.find(o => o.value === (q.scoring || ''))?.label
+      changes.push(`第 ${i + 1} 题${label}`)
+    })
+    if (changes.length) {
+      const msg = `${changes.join('、')}。保存后试卷满分为 ${totalScore.value} 分。此调整适用于使用本卷的所有场次，包括已交卷的学生。请通知各机房同步试卷、重新判分并上报。`
+      if (!(await fb.confirm(msg, '确认统一调整争议题？'))) return
+    }
     const doc = await adminApi<any>('POST', '/api/admin/papers/save', payload)
     emit('saved', doc)
   } catch (e: any) {
@@ -460,6 +484,8 @@ onMounted(load)
 </script>
 
 <style scoped>
+.scoring-label { margin-left: 12px; color: var(--muted); }
+.q-edit .ctl.row { flex-wrap: wrap; }
 .tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 640px) {
   .tc-grid { grid-template-columns: 1fr; }

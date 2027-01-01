@@ -33,6 +33,7 @@
                 <td class="muted">{{ idx + 1 }}</td>
                 <td class="wrap-cell">
                   <strong>{{ p.title }}</strong>
+                  <div v-if="p.full_credit_count || p.void_count" class="form-hint">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
                   <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
                 </td>
                 <td class="nowrap">
