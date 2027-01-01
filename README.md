@@ -23,7 +23,7 @@ SKIP_WEB=1 ./build.sh
 首次启动会创建管理员 `admin`：
 
 - 指定初始密码：`--admin-password 你的密码`
-- 不指定则随机生成，打印在控制台并写入数据目录下 `initial_admin_password.txt`
+- 不指定则自动生成 `TA`+4 位数字密码（不区分大小写），打印在控制台并写入数据目录下 `initial_admin_password.txt`
 
 启动后浏览器打开 `http://服务器IP:9000/`，用 `admin` 和初始密码登录。登录后建议先在「系统设置」修改密码。
 
@@ -33,7 +33,7 @@ SKIP_WEB=1 ./build.sh
 tzpythoncenter --data-dir D:\centerdata   # 数据目录（默认 %LOCALAPPDATA%\tzpythoncenter 或 ~/.cache/tzpythoncenter）
 tzpythoncenter --listen :9000             # 监听地址，默认 :9000
 tzpythoncenter --admin-password 初始密码  # 仅首次启动（无管理员时）生效
-tzpythoncenter --reset-admin              # 重置 admin 为随机密码并退出（写入 initial_admin_password.txt）
+tzpythoncenter --reset-admin              # 重置 admin 为 TA+4 位数字密码并退出（写入 initial_admin_password.txt）
 tzpythoncenter --version
 ```
 
@@ -47,12 +47,12 @@ docker network create npm_proxy
 
 # 1. 可选：配置首次启动的管理员初始密码
 cp .env.example .env
-# 编辑 .env 中的 ADMIN_PASSWORD（留空则随机生成）
+# 编辑 .env 中的 ADMIN_PASSWORD（留空则自动生成 TA+4 位数字密码）
 
 # 2. 构建并启动
 docker compose up -d --build
 
-# 3. 查看日志（随机初始密码会打印在日志里）
+# 3. 查看日志（初始密码会打印在日志里）
 docker compose logs -f tzpythoncenter
 
 # 4. 验证（容器内自检；容器未映射宿主机端口，外部请走 NPM 代理域名）
@@ -75,7 +75,7 @@ docker compose down          # 停止并删除容器，保留数据卷
 docker compose down -v       # 连同数据卷一起删除（⚠️ 会清空所有数据）
 ```
 
-重置管理员密码（在数据卷中写入新的随机密码）：
+重置管理员密码（在数据卷中写入新的 TA+4 位数字密码）：
 
 ```bash
 docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在命令输出中

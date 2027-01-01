@@ -23,7 +23,7 @@ func (s *Service) EnsureInitialAdmin(providedPassword string) (created bool, pas
 	}
 	password = strings.TrimSpace(providedPassword)
 	if password == "" {
-		password = auth.RandomPassword(12)
+		password = auth.RandomTeacherPassword()
 	}
 	if len(password) < 6 {
 		return false, "", badRequest("管理员密码至少 6 位")
@@ -41,7 +41,7 @@ func (s *Service) EnsureInitialAdmin(providedPassword string) (created bool, pas
 
 // ResetAdminPassword 把 admin 重置为随机密码并清空管理员会话，返回新密码。
 func (s *Service) ResetAdminPassword() (string, error) {
-	pw := auth.RandomPassword(12)
+	pw := auth.RandomTeacherPassword()
 	hash, err := auth.HashPassword(pw)
 	if err != nil {
 		return "", err
