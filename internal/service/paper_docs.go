@@ -203,6 +203,15 @@ func sanitizeAndValidatePaper(p *model.Paper) error {
 			}
 		case "blank":
 			q.CodeTemplate = strings.TrimRight(q.CodeTemplate, "\r\n")
+			if q.TimeLimitMS <= 0 {
+				q.TimeLimitMS = 2000
+			}
+			if q.TimeLimitMS < 100 {
+				q.TimeLimitMS = 100
+			}
+			if q.TimeLimitMS > 10000 {
+				q.TimeLimitMS = 10000
+			}
 			if strings.TrimSpace(q.CodeTemplate) == "" {
 				return fmt.Errorf("代码填空题 %s 需要填写代码模板", q.ID)
 			}
@@ -246,6 +255,21 @@ func sanitizeAndValidatePaper(p *model.Paper) error {
 			if q.TimeLimitMS > 10000 {
 				q.TimeLimitMS = 10000
 			}
+			if len(q.TestCases) == 0 {
+				return fmt.Errorf("程序题 %s 至少需要 1 个测试用例", q.ID)
+			}
+			if len(q.TestCases) > 20 {
+				return fmt.Errorf("程序题 %s 测试用例最多 20 个", q.ID)
+			}
+			for i := range q.TestCases {
+				if strings.TrimSpace(q.TestCases[i].Input) == "" && strings.TrimSpace(q.TestCases[i].Output) == "" {
+					return fmt.Errorf("程序题 %s 第 %d 个测试用例不能为空（输入和期望输出至少填写一项）", q.ID, i+1)
+				}
+				if len(q.TestCases[i].Input) > 64*1024 || len(q.TestCases[i].Output) > 64*1024 {
+					return fmt.Errorf("程序题 %s 第 %d 个测试用例过长（输入和期望输出各不超过 64KB）", q.ID, i+1)
+				}
+			}
+			q.RunInput = ""
 			q.Options = nil
 		default:
 			return fmt.Errorf("题目 %s 类型不支持：%s", q.ID, q.Type)

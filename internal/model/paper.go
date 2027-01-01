@@ -16,6 +16,11 @@ type BlankSpec struct {
 	Trim       *bool    `json:"trim,omitempty"`
 }
 
+type TestCase struct {
+	Input  string `json:"input"`
+	Output string `json:"output"`
+}
+
 type Question struct {
 	ID           string            `json:"id"`
 	Type         string            `json:"type"` // single / multiple / judge / blank / program
@@ -25,10 +30,11 @@ type Question struct {
 	Answer       json.RawMessage   `json:"answer,omitempty"` // 选择题: ["A"]；判断题: true/false
 	Blanks       []BlankSpec       `json:"blanks,omitempty"`
 	CodeTemplate string            `json:"code_template,omitempty"` // 仅 blank：代码模板，用 {{1}}、{{2}} 表示第 1、2 空
+	RunInput     string            `json:"run_input,omitempty"`     // 仅 blank：运行代码模板时的输入 stdin
 	Language     string            `json:"language,omitempty"`      // 仅 program，固定 python
 	StarterCode  string            `json:"starter_code,omitempty"`  // 仅 program
-	RunInput     string            `json:"run_input,omitempty"`     // 仅 program
-	TimeLimitMS  int               `json:"time_limit_ms,omitempty"` // 仅 program，默认 2000
+	TestCases    []TestCase        `json:"test_cases,omitempty"`    // 仅 program：测试用例（必填），按输出比对判分
+	TimeLimitMS  int               `json:"time_limit_ms,omitempty"` // 仅 blank / program，默认 2000
 	Reference    string            `json:"reference,omitempty"`     // 仅 program，参考答案/评分要点
 	Images       map[string]string `json:"images,omitempty"`        // 仅试卷 JSON 导入：图片名称 → data URI 或压缩包内路径
 }

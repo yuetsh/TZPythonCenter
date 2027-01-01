@@ -113,7 +113,18 @@
                 <n-button size="small" type="error" secondary @click="q.blanks.splice(bi, 1)">删</n-button>
               </div>
               <div><n-button size="small" @click="addBlank(q)">+ 添加空</n-button></div>
+              <div class="muted" style="font-size: 12px">学生填写内容与答案文本不一致时，会用第一个可接受答案生成参考程序并比较运行输出，输出一致即判对。</div>
             </div>
+          </div>
+          <div class="form-row">
+            <label>运行时限（毫秒）</label>
+            <div class="ctl" style="max-width: 200px">
+              <n-input-number v-model:value="q.time_limit_ms" :min="100" :max="10000" :step="100" />
+            </div>
+          </div>
+          <div class="form-row" style="align-items: flex-start">
+            <label style="padding-top: 6px">运行输入 stdin</label>
+            <div class="ctl"><n-input v-model:value="q.run_input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="运行代码模板时提供给 input() 的输入，可留空" style="font-family: Consolas, monospace" /></div>
           </div>
         </template>
 
@@ -126,8 +137,28 @@
             </div>
           </div>
           <div class="form-row" style="align-items: flex-start">
-            <label style="padding-top: 6px">程序输入 stdin</label>
-            <div class="ctl"><n-input v-model:value="q.run_input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="运行时提供给 input() 的输入，可留空" style="font-family: Consolas, monospace" /></div>
+            <label style="padding-top: 6px">测试用例</label>
+            <div class="ctl stack">
+              <div v-for="(tc, ti) in q.test_cases" :key="ti" style="border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fafafa">
+                <div class="row" style="margin-bottom: 6px">
+                  <span class="muted" style="font-size: 13px">用例 {{ ti + 1 }}</span>
+                  <span style="flex: 1"></span>
+                  <n-button size="small" type="error" secondary @click="q.test_cases.splice(ti, 1)">删</n-button>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+                  <div>
+                    <div class="muted" style="font-size: 12px; margin-bottom: 3px">输入 stdin</div>
+                    <n-input v-model:value="tc.input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="运行时提供给 input() 的输入，可为空" style="font-family: Consolas, monospace" />
+                  </div>
+                  <div>
+                    <div class="muted" style="font-size: 12px; margin-bottom: 3px">期望输出 stdout</div>
+                    <n-input v-model:value="tc.output" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="程序应输出的内容（为空表示期望无输出）" style="font-family: Consolas, monospace" />
+                  </div>
+                </div>
+              </div>
+              <div><n-button size="small" @click="addTestCase(q)">+ 添加测试用例</n-button></div>
+              <div class="muted" style="font-size: 12px">至少配置 1 个测试用例（最多 20 个）；按通过用例比例给分；输出比较忽略行尾空格与末尾空行，期望输出为空表示期望程序不输出任何内容。</div>
+            </div>
           </div>
           <div class="form-row" style="align-items: flex-start">
             <label style="padding-top: 6px">初始代码模板</label>
@@ -212,10 +243,12 @@ function makeQuestion(type: string, id: string): any {
   } else if (type === 'blank') {
     base.code_template = ''
     base.blanks = [{ accept: [], ignore_case: false }]
+    base.run_input = ''
+    base.time_limit_ms = 2000
   } else if (type === 'program') {
     base.language = 'python'
     base.starter_code = ''
-    base.run_input = ''
+    base.test_cases = [{ input: '', output: '' }]
     base.time_limit_ms = 2000
     base.reference = ''
   }
@@ -262,9 +295,12 @@ function onTypeChange(q: any) {
   } else if (type === 'blank') {
     if (typeof q.code_template !== 'string') q.code_template = ''
     if (!q.blanks || !q.blanks.length) q.blanks = [{ accept: [], ignore_case: false }]
+    if (!q.time_limit_ms) q.time_limit_ms = 2000
+    if (typeof q.run_input !== 'string') q.run_input = ''
   } else if (type === 'program') {
     q.language = 'python'
     if (!q.time_limit_ms) q.time_limit_ms = 2000
+    if (!Array.isArray(q.test_cases)) q.test_cases = [{ input: '', output: '' }]
   }
 }
 
@@ -311,6 +347,11 @@ function addBlank(q: any) {
   }
 }
 
+function addTestCase(q: any) {
+  if (!Array.isArray(q.test_cases)) q.test_cases = []
+  q.test_cases.push({ input: '', output: '' })
+}
+
 function acceptText(b: any) {
   return (b.accept || []).join(' | ')
 }
@@ -344,10 +385,14 @@ async function load() {
       } else if (q.type === 'blank') {
         nq.code_template = q.code_template || ''
         nq.blanks = (q.blanks || []).map((b: any) => ({ accept: (b.accept || []).slice(), ignore_case: !!b.ignore_case }))
+        nq.run_input = q.run_input || ''
+        nq.time_limit_ms = q.time_limit_ms || 2000
       } else if (q.type === 'program') {
         nq.language = 'python'
         nq.starter_code = q.starter_code || ''
-        nq.run_input = q.run_input || ''
+        nq.test_cases = Array.isArray(q.test_cases) && q.test_cases.length
+          ? q.test_cases.map((tc: any) => ({ input: tc.input || '', output: tc.output || '' }))
+          : [{ input: '', output: '' }]
         nq.time_limit_ms = q.time_limit_ms || 2000
         nq.reference = q.reference || ''
       }
@@ -383,10 +428,12 @@ async function savePaper() {
     } else if (q.type === 'blank') {
       base.code_template = q.code_template || ''
       base.blanks = (q.blanks || []).map((b: any) => ({ accept: b.accept || [], ignore_case: !!b.ignore_case }))
+      base.run_input = q.run_input || ''
+      base.time_limit_ms = Number(q.time_limit_ms) || 2000
     } else if (q.type === 'program') {
       base.language = 'python'
       base.starter_code = q.starter_code || ''
-      base.run_input = q.run_input || ''
+      base.test_cases = (q.test_cases || []).map((tc: any) => ({ input: tc.input || '', output: tc.output || '' }))
       base.time_limit_ms = Number(q.time_limit_ms) || 2000
       base.reference = q.reference || ''
     }

@@ -43,6 +43,13 @@
           <strong>{{ (b.accept || []).join(' / ') }}</strong>
           <span v-if="b.ignore_case" class="badge">忽略大小写</span>
         </div>
+        <div class="row" style="margin-top: 8px">
+          <span class="muted">运行时限：{{ q.time_limit_ms || 2000 }} ms</span>
+        </div>
+        <template v-if="q.run_input">
+          <div class="muted" style="margin-top: 6px">运行输入 stdin：</div>
+          <pre class="out-block">{{ q.run_input }}</pre>
+        </template>
       </template>
 
       <!-- 程序题 -->
@@ -50,9 +57,21 @@
         <div class="row" style="margin-top: 8px">
           <span class="muted">运行时限：{{ q.time_limit_ms || 2000 }} ms</span>
         </div>
-        <template v-if="q.run_input">
-          <div class="muted" style="margin-top: 6px">程序输入 stdin：</div>
-          <pre class="out-block">{{ q.run_input }}</pre>
+        <template v-if="(q.test_cases || []).length">
+          <div class="muted" style="margin-top: 6px">测试用例：</div>
+          <div v-for="(tc, ti) in q.test_cases" :key="ti" style="border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 6px">
+            <div class="muted" style="font-size: 12px; margin-bottom: 4px">用例 {{ ti + 1 }}</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+              <div>
+                <div class="muted" style="font-size: 12px">输入 stdin：</div>
+                <pre class="out-block">{{ tc.input || '（空）' }}</pre>
+              </div>
+              <div>
+                <div class="muted" style="font-size: 12px">期望输出 stdout：</div>
+                <pre class="out-block">{{ tc.output || '（空）' }}</pre>
+              </div>
+            </div>
+          </div>
         </template>
         <template v-if="q.starter_code">
           <div class="muted" style="margin-top: 8px">初始代码模板：</div>

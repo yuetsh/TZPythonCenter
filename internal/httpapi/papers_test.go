@@ -333,3 +333,84 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 		t.Fatalf("download updated json status=%d body=%s", resp.StatusCode, jsonData)
 	}
 }
+
+func TestPaperProgramTestCasesAndBlankRunFields(t *testing.T) {
+	env := setup(t)
+	env.login()
+
+	// 程序题缺少测试用例时拒绝保存
+	st, out := env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title": "缺测试用例",
+		"questions": []map[string]any{
+			{"id": "q1", "type": "program", "score": 10, "stem": "<p>输出和</p>", "run_input": "1\n2\n"},
+		},
+	})
+	if st != http.StatusBadRequest {
+		t.Fatalf("program without test_cases status=%d out=%v, want 400", st, out)
+	}
+
+	// 空测试用例拒绝保存
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title": "空测试用例",
+		"questions": []map[string]any{
+			{"id": "q1", "type": "program", "score": 10, "stem": "<p>输出和</p>", "test_cases": []map[string]string{{"input": " ", "output": "\n"}}},
+		},
+	})
+	if st != http.StatusBadRequest {
+		t.Fatalf("program with blank test_case status=%d out=%v, want 400", st, out)
+	}
+
+	// 正常保存程序题测试用例与代码填空运行输入
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title":        "OJ 试卷",
+		"duration_min": 60,
+		"questions": []map[string]any{
+			{
+				"id": "q1", "type": "blank", "score": 10, "stem": "<p>补全代码</p>",
+				"code_template": "a = int(input())\nprint({{1}})",
+				"blanks":        []map[string]any{{"accept": []string{"a + 1"}}},
+				"run_input":     "4\n",
+				"time_limit_ms": 1500,
+			},
+			{
+				"id": "q2", "type": "program", "score": 20, "stem": "<p>输出两数之和</p>",
+				"test_cases": []map[string]string{
+					{"input": "3\n4\n", "output": "7\n"},
+					{"input": "10\n20\n", "output": "30\n"},
+				},
+				"time_limit_ms": 3000,
+				"reference":     "print(int(input()) + int(input()))",
+			},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("save oj paper status=%d out=%v", st, out)
+	}
+	doc, _ := out["data"].(map[string]any)
+	paperID, _ := doc["id"].(string)
+	if paperID == "" || doc["question_count"] != float64(2) || doc["total_score"] != float64(30) {
+		t.Fatalf("save oj paper unexpected: %v", doc)
+	}
+
+	// 公开下载保留测试用例与运行输入，但不含参考答案/填空答案
+	resp, err := http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("download status=%d body=%s", resp.StatusCode, got)
+	}
+	text := string(got)
+	for _, want := range []string{`"test_cases"`, `"output": "7\n"`, `"output": "30\n"`, `"run_input": "4\n"`, `"time_limit_ms": 1500`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("download missing %q: %s", want, text)
+		}
+	}
+	for _, unwanted := range []string{`"reference"`, `a + 1`, `print(int(input())`} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("download must not contain %q: %s", unwanted, text)
+		}
+	}
+}
