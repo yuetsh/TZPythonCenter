@@ -212,7 +212,7 @@ const saving = ref(false)
 const editError = ref('')
 let keySeq = 0
 
-const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_partial: false, questions: [] as any[] })
+const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_partial: true, questions: [] as any[] })
 
 const typeOptions = [
   { label: '单选题', value: 'single' },
@@ -374,7 +374,7 @@ function onAcceptInput(b: any, v: string) {
 async function load() {
   editError.value = ''
   if (!props.paperId) {
-    Object.assign(form, { id: '', title: '', duration_min: 60, multiple_partial: false, questions: [] })
+    Object.assign(form, { id: '', title: '', duration_min: 60, multiple_partial: true, questions: [] })
     return
   }
   loading.value = true
