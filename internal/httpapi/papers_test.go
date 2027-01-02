@@ -38,6 +38,11 @@ func (e *testEnv) uploadPaper(filename string, data []byte) (int, map[string]any
 	return resp.StatusCode, out
 }
 
+func (e *testEnv) publishPaper(id string) (int, map[string]any) {
+	e.t.Helper()
+	return e.adminJSON("POST", "/api/admin/papers/"+id+"/publish", nil)
+}
+
 func TestPaperLibrary(t *testing.T) {
 	env := setup(t)
 	env.login()
@@ -62,7 +67,7 @@ func TestPaperLibrary(t *testing.T) {
 	}
 	data, _ := out["data"].(map[string]any)
 	paperID, _ := data["id"].(string)
-	if paperID == "" || data["title"] != "数据中心模拟卷" || data["filename"] != "模拟卷.json" {
+	if paperID == "" || data["title"] != "数据中心模拟卷" || data["filename"] != "模拟卷.json" || data["status"] != "draft" || data["public"] != false {
 		t.Fatalf("upload json unexpected: %v", data)
 	}
 
@@ -81,7 +86,8 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatalf("upload zip status=%d out=%v", st, out)
 	}
 	zipPaper, _ := out["data"].(map[string]any)
-	if zipPaper["title"] != "带图压缩卷" {
+	zipPaperID, _ := zipPaper["id"].(string)
+	if zipPaper["title"] != "带图压缩卷" || zipPaper["status"] != "draft" || zipPaper["public"] != false {
 		t.Fatalf("zip title fallback unexpected: %v", zipPaper)
 	}
 
@@ -91,6 +97,12 @@ func TestPaperLibrary(t *testing.T) {
 	}
 	if st, _ := env.uploadPaper("bad.json", []byte("not json")); st != http.StatusBadRequest {
 		t.Fatalf("invalid json upload status=%d, want 400", st)
+	}
+	// 上传后进入草稿，发布后才允许教师机拉取
+	for _, id := range []string{paperID, zipPaperID} {
+		if st, out := env.publishPaper(id); st != http.StatusOK {
+			t.Fatalf("publish paper %s status=%d out=%v", id, st, out)
+		}
 	}
 
 	// 公开列表可按教师机约定读取
@@ -158,7 +170,6 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
 	}
 
-	version := resp.Header.Get("X-Paper-Updated-At")
 	// 答案接口需要机房上报令牌，令牌正确时才返回答案
 	answersURL := env.srv.URL + "/api/papers/" + paperID + "/answers"
 	resp, err = http.Get(answersURL)
@@ -194,9 +205,6 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	answerBody, _ := io.ReadAll(resp.Body)
-	if version == "" || !strings.Contains(string(answerBody), `"updated_at":"`+version+`"`) {
-		t.Errorf("download and answers should have the same version: %q %s", version, answerBody)
-	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(answerBody), `"answer":true`) {
 		t.Fatalf("answers with token status=%d body=%s", resp.StatusCode, answerBody)
@@ -207,11 +215,14 @@ func TestPaperLibrary(t *testing.T) {
 		t.Fatalf("admin list status=%d out=%v", st, out)
 	}
 
-	// 删除后公开下载 404
-	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+paperID, nil); st != http.StatusOK {
-		t.Fatalf("delete status=%d out=%v", st, out)
+	// 已发布且被拉取的试卷不能删除；从未被拉取的已发布试卷可以删除
+	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+paperID, nil); st != http.StatusForbidden {
+		t.Fatalf("delete pulled paper status=%d out=%v, want 403", st, out)
 	}
-	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+zipPaperID, nil); st != http.StatusOK {
+		t.Fatalf("delete unpublished paper status=%d out=%v", st, out)
+	}
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + zipPaperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +259,7 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 	}
 	doc, _ := out["data"].(map[string]any)
 	paperID, _ := doc["id"].(string)
-	if paperID == "" || doc["title"] != "新建带图试卷" || doc["question_count"] != float64(2) || doc["total_score"] != float64(10) {
+	if paperID == "" || doc["title"] != "新建带图试卷" || doc["question_count"] != float64(2) || doc["total_score"] != float64(10) || doc["status"] != "draft" || doc["public"] != false {
 		t.Fatalf("save paper unexpected: %v", doc)
 	}
 	qs, _ := doc["questions"].([]any)
@@ -280,6 +291,35 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || len(imgData) == 0 {
 		t.Fatalf("get paper image status=%d len=%d", resp.StatusCode, len(imgData))
+	}
+
+	// 草稿可继续编辑，题干图片保留
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"id":               paperID,
+		"title":            "修改后的草稿",
+		"duration_min":     45,
+		"multiple_partial": false,
+		"questions":        qs,
+	})
+	if st != http.StatusOK {
+		t.Fatalf("edit draft status=%d out=%v", st, out)
+	}
+	doc, _ = out["data"].(map[string]any)
+	if doc["title"] != "修改后的草稿" || doc["status"] != "draft" || doc["public"] != false {
+		t.Fatalf("edit draft unexpected: %v", doc)
+	}
+	resp, err = env.client.Get(env.srv.URL + imgPrefix + imgName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("draft image after edit status=%d, want 200", resp.StatusCode)
+	}
+
+	// 发布后才能被教师机拉取
+	if st, out := env.publishPaper(paperID); st != http.StatusOK {
+		t.Fatalf("publish paper status=%d out=%v", st, out)
 	}
 
 	// 公开下载为包含图片的 zip
@@ -315,7 +355,7 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 		t.Fatalf("zip entries missing: json=%v img=%v", foundJSON, foundImg)
 	}
 
-	// 编辑试卷：改名并移除图片
+	// 已有试卷不允许编辑；请求被拒绝，原内容和图片保持不变
 	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
 		"id":           paperID,
 		"title":        "修改后的试卷",
@@ -324,31 +364,141 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 			{"id": "q1", "type": "judge", "score": 8, "stem": "<p>已修改</p>", "answer": false},
 		},
 	})
+	if st != http.StatusForbidden {
+		t.Fatalf("update paper status=%d, want 403 out=%v", st, out)
+	}
+	st, out = env.adminJSON("GET", "/api/admin/papers/"+paperID, nil)
 	if st != http.StatusOK {
-		t.Fatalf("update paper status=%d out=%v", st, out)
+		t.Fatalf("get paper after rejected update status=%d out=%v", st, out)
 	}
-	doc, _ = out["data"].(map[string]any)
-	if doc["title"] != "修改后的试卷" || doc["question_count"] != float64(1) || doc["total_score"] != float64(8) {
-		t.Fatalf("update paper unexpected: %v", doc)
+	if got, _ := out["data"].(map[string]any); got["title"] != "修改后的草稿" {
+		t.Fatalf("paper changed after rejected update: %v", got)
 	}
-	// 旧图片已清理
+	// 题干图片仍在
+	resp, err = env.client.Get(env.srv.URL + imgPrefix + imgName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("paper image after rejected update status=%d, want 200", resp.StatusCode)
+	}
+}
+
+func TestPaperDraftRulesAndImageCleanup(t *testing.T) {
+	env := setup(t)
+	env.login()
+
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw5k5QAAAABJRU5ErkJggg=="
+	dataURI := "data:image/png;base64," + pngB64
+	st, out := env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"title":        "草稿规则",
+		"duration_min": 30,
+		"questions": []map[string]any{
+			{"id": "q1", "type": "judge", "score": 5, "stem": `<p><img src="` + dataURI + `"></p>`, "answer": true},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("save draft status=%d out=%v", st, out)
+	}
+	doc, _ := out["data"].(map[string]any)
+	paperID, _ := doc["id"].(string)
+	qs, _ := doc["questions"].([]any)
+	stem := qs[0].(map[string]any)["stem"].(string)
+	imgPrefix := "/api/admin/papers/" + paperID + "/images/"
+	imgName := stem[strings.Index(stem, imgPrefix)+len(imgPrefix):]
+	if i := strings.IndexAny(imgName, `"'`); i >= 0 {
+		imgName = imgName[:i]
+	}
+
+	// 草稿不出现在教师机列表，也不能被下载
+	resp, err := env.teacherGet(env.srv.URL + "/api/papers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listOut struct {
+		Data struct {
+			Papers []map[string]any `json:"papers"`
+		} `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listOut)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(listOut.Data.Papers) != 0 {
+		t.Fatalf("draft exposed in public list: %d %+v", resp.StatusCode, listOut.Data.Papers)
+	}
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("draft public download status=%d, want 403", resp.StatusCode)
+	}
+
+	// 草稿编辑移除图片后清理旧图
+	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+		"id":           paperID,
+		"title":        "草稿规则",
+		"duration_min": 30,
+		"questions": []map[string]any{
+			{"id": "q1", "type": "judge", "score": 5, "stem": "<p>已移除图片</p>", "answer": true},
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("edit draft status=%d out=%v", st, out)
+	}
 	resp, err = env.client.Get(env.srv.URL + imgPrefix + imgName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("old image status=%d, want 404", resp.StatusCode)
+		t.Fatalf("removed draft image status=%d, want 404", resp.StatusCode)
 	}
-	// 下载为 JSON
-	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
+
+	// 草稿可以删除
+	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+paperID, nil); st != http.StatusOK {
+		t.Fatalf("delete draft status=%d out=%v", st, out)
+	}
+
+	create := func(title string) string {
+		t.Helper()
+		st, out := env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
+			"title": title, "duration_min": 30,
+			"questions": []map[string]any{
+				{"id": "q1", "type": "judge", "score": 5, "stem": "<p>判断题</p>", "answer": true},
+			},
+		})
+		if st != http.StatusOK {
+			t.Fatalf("save paper status=%d out=%v", st, out)
+		}
+		return out["data"].(map[string]any)["id"].(string)
+	}
+
+	// 已发布但从未被拉取，可以删除
+	unpulledID := create("未拉取已发布")
+	if st, out := env.publishPaper(unpulledID); st != http.StatusOK {
+		t.Fatalf("publish paper status=%d out=%v", st, out)
+	}
+	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+unpulledID, nil); st != http.StatusOK {
+		t.Fatalf("delete unpublished paper status=%d out=%v", st, out)
+	}
+
+	// 已发布且被拉取，不能删除
+	pulledID := create("已拉取已发布")
+	if st, out := env.publishPaper(pulledID); st != http.StatusOK {
+		t.Fatalf("publish paper status=%d out=%v", st, out)
+	}
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + pulledID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
-	jsonData, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !json.Valid(jsonData) || !strings.Contains(string(jsonData), "修改后的试卷") {
-		t.Fatalf("download updated json status=%d body=%s", resp.StatusCode, jsonData)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pulled paper download status=%d", resp.StatusCode)
+	}
+	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+pulledID, nil); st != http.StatusForbidden {
+		t.Fatalf("delete pulled paper status=%d out=%v, want 403", st, out)
 	}
 }
 
@@ -409,6 +559,9 @@ func TestPaperProgramTestCasesAndBlankRunFields(t *testing.T) {
 	if paperID == "" || doc["question_count"] != float64(2) || doc["total_score"] != float64(30) {
 		t.Fatalf("save oj paper unexpected: %v", doc)
 	}
+	if st, out := env.publishPaper(paperID); st != http.StatusOK {
+		t.Fatalf("publish oj paper status=%d out=%v", st, out)
+	}
 
 	// 考前下载不含判题数据
 	resp, err := env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
@@ -449,8 +602,18 @@ func TestPaperPublicSwitch(t *testing.T) {
 	}
 	doc, _ := out["data"].(map[string]any)
 	paperID, _ := doc["id"].(string)
-	if paperID == "" || doc["public"] != true {
-		t.Fatalf("new paper should be public by default: %v", doc)
+	if paperID == "" || doc["status"] != "draft" || doc["public"] != false {
+		t.Fatalf("new paper should be draft and not public: %v", doc)
+	}
+	// 草稿不能设置允许拉取，也不能发布答案
+	if st, _ := env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/public", map[string]any{"public": true}); st != http.StatusForbidden {
+		t.Fatalf("enable public on draft status=%d, want 403", st)
+	}
+	if st, _ := env.adminJSON("PUT", "/api/admin/papers/"+paperID+"/answers-release", map[string]any{"released": true}); st != http.StatusForbidden {
+		t.Fatalf("release answers on draft status=%d, want 403", st)
+	}
+	if st, out := env.publishPaper(paperID); st != http.StatusOK {
+		t.Fatalf("publish paper status=%d out=%v", st, out)
 	}
 
 	publicCount := func() int {
@@ -505,7 +668,7 @@ func TestPaperPublicSwitch(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("admin download after disable status=%d, want 200", resp.StatusCode)
 	}
-	// 编辑保存不改变公开开关
+	// 已有试卷不允许编辑保存
 	st, out = env.adminJSON("POST", "/api/admin/papers/save", map[string]any{
 		"id":           paperID,
 		"title":        "公开开关试卷（改名）",
@@ -514,11 +677,8 @@ func TestPaperPublicSwitch(t *testing.T) {
 			{"id": "q1", "type": "judge", "score": 5, "stem": "<p>1+1=2</p>", "answer": true},
 		},
 	})
-	if st != http.StatusOK {
-		t.Fatalf("update paper status=%d out=%v", st, out)
-	}
-	if d, _ := out["data"].(map[string]any); d["public"] != false {
-		t.Fatalf("update must preserve public=false: %v", d)
+	if st != http.StatusForbidden {
+		t.Fatalf("update paper status=%d, want 403 out=%v", st, out)
 	}
 
 	// 重新开启允许拉取
@@ -546,50 +706,6 @@ func TestPaperPublicSwitch(t *testing.T) {
 	}
 }
 
-func TestDisputedQuestions(t *testing.T) {
-	env := setup(t)
-	env.login()
-	questions := []map[string]any{
-		{"id": "q1", "type": "judge", "score": 5, "stem": "判断题", "answer": true, "scoring": "void"},
-		{"id": "q2", "type": "judge", "score": 10, "stem": "第二题", "answer": true, "scoring": "full_credit"},
-	}
-	req := map[string]any{"title": "争议题测试", "duration_min": 30, "questions": questions}
-	status, msg := env.adminJSON("POST", "/api/admin/papers/save", req)
-	if status != 200 {
-		t.Fatalf("save: %v", msg)
-	}
-	paper := msg["data"].(map[string]any)
-	if paper["total_score"] != float64(10) || paper["void_count"] != float64(1) || paper["full_credit_count"] != float64(1) {
-		t.Fatalf("wrong totals: %v", paper)
-	}
-	id := paper["id"].(string)
-	meta, data, _, err := env.svc.GetPaperFile(id, false)
-	if err != nil || bytes.Contains(data, []byte(`"answer"`)) || !bytes.Contains(data, []byte(`"scoring": "void"`)) || !bytes.Contains(data, []byte(`"scoring": "full_credit"`)) {
-		t.Fatalf("paper: %s, %v", data, err)
-	}
-	if _, err := env.svc.GetPaperAnswers(id); err == nil {
-		t.Fatal("unreleased answers should be refused")
-	}
-	if err := env.svc.SetPaperAnswersReleased(id, true); err != nil {
-		t.Fatal(err)
-	}
-	answers, err := env.svc.GetPaperAnswers(id)
-	if err != nil || answers.UpdatedAt != meta.UpdatedAt || len(answers.Questions) != 2 || answers.Questions[0].Scoring != "void" || answers.Questions[1].Scoring != "full_credit" {
-		t.Fatalf("answers: %+v %v", answers, err)
-	}
-	req["id"] = id
-	questions[0]["scoring"] = "invalid"
-	if st, _ := env.adminJSON("POST", "/api/admin/papers/save", req); st != 400 {
-		t.Fatalf("invalid scoring accepted: %d", st)
-	}
-	delete(questions[0], "scoring")
-	delete(questions[1], "scoring")
-	status, msg = env.adminJSON("POST", "/api/admin/papers/save", req)
-	if status != 200 || msg["data"].(map[string]any)["total_score"] != float64(15) {
-		t.Fatalf("restore: %v", msg)
-	}
-}
-
 func (e *testEnv) teacherGet(path string) (*http.Response, error) {
 	token, err := e.svc.CreateToken("", "", "test", "")
 	if err != nil {
@@ -601,92 +717,4 @@ func (e *testEnv) teacherGet(path string) (*http.Response, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+token.Token)
 	return http.DefaultClient.Do(req)
-}
-
-func TestFrozenVersionAnswerRelease(t *testing.T) {
-	e := setup(t)
-	e.login()
-	questions := []map[string]any{
-		{"id": "q", "type": "judge", "score": 5, "stem": "1+1=2", "answer": true},
-		{"id": "p", "type": "program", "score": 20, "stem": "输出结果", "test_cases": []map[string]string{{"input": "private-in", "output": "private-out"}}},
-	}
-	payload := map[string]any{"title": "版本测试", "questions": questions, "duration_min": 30}
-	save := func() map[string]any {
-		t.Helper()
-		status, out := e.adminJSON("POST", "/api/admin/papers/save", payload)
-		if status != 200 {
-			t.Fatal(status, out)
-		}
-		return out["data"].(map[string]any)
-	}
-	original := save()
-	id := original["id"].(string)
-	base := e.srv.URL + "/api/papers/" + id
-	for _, path := range []string{e.srv.URL + "/api/papers", base + "/download", base + "/answers"} {
-		resp, err := http.Get(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != 401 {
-			t.Errorf("unauthenticated status %d", resp.StatusCode)
-		}
-	}
-	resp, err := e.teacherGet(base + "/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != 200 || bytes.Contains(body, []byte("private-")) || bytes.Contains(body, []byte(`"answer"`)) {
-		t.Fatalf("pre-exam %s %v", body, err)
-	}
-	version, at := resp.Header.Get("X-Paper-Version"), resp.Header.Get("X-Paper-Updated-At")
-	if version == "" || at == "" {
-		t.Fatal("missing download version")
-	}
-	if err = e.svc.SetPaperAnswersReleased(id, true); err != nil {
-		t.Fatal(err)
-	}
-	questions[0]["stem"] = "1+1=3"
-	questions[0]["answer"] = false
-	questions[0]["scoring"] = "void"
-	questions[1]["test_cases"] = []map[string]string{{"output": "new-case"}}
-	payload["id"] = id
-	revised := save()
-	if revised["answers_released"] != false || revised["version"] == version {
-		t.Fatal("editing must reset release and change version")
-	}
-	get := func(suffix string, want int) string {
-		t.Helper()
-		r, err := e.teacherGet(base + "/answers" + suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Body.Close()
-		data, err := io.ReadAll(r.Body)
-		if err != nil || r.StatusCode != want {
-			t.Fatalf("status %d want %d %s %v", r.StatusCode, want, data, err)
-		}
-		return string(data)
-	}
-	query := "?version=" + version + "&updated_at=" + at
-	get(query, 403)
-	if err = e.svc.SetPaperAnswersReleased(id, true); err != nil {
-		t.Fatal(err)
-	}
-	old := get(query, 200)
-	if !strings.Contains(old, `"answer":true`) || !strings.Contains(old, "private-out") || strings.Contains(old, "new-case") || strings.Contains(old, "void") {
-		t.Fatalf("wrong historical paper %s", old)
-	}
-	latest := get("", 200)
-	if !strings.Contains(latest, `"answer":false`) || !strings.Contains(latest, "new-case") || !strings.Contains(latest, "void") {
-		t.Fatal(latest)
-	}
-	get("?version="+version, 400)
-	get(query+"x", 403)
-	if err = e.svc.SetPaperAnswersReleased(id, false); err != nil {
-		t.Fatal(err)
-	}
-	get(query, 403)
 }

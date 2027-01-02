@@ -25,7 +25,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 56px">序号</th><th>标题</th><th class="nowrap">允许拉取</th><th class="nowrap">答案发布</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
+                <th style="width: 56px">序号</th><th>标题</th><th class="nowrap">状态</th><th class="nowrap">允许拉取</th><th class="nowrap">答案发布</th><th>时长</th><th>题数</th><th>总分</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -33,14 +33,17 @@
                 <td class="muted">{{ idx + 1 }}</td>
                 <td class="wrap-cell">
                   <strong>{{ p.title }}</strong>
-                  <div v-if="p.full_credit_count || p.void_count" class="form-hint">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
-                  <div class="muted mono" style="font-size: 12px">{{ p.id }} · 版本 {{ p.version }}</div>
+                  <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
                 </td>
                 <td class="nowrap">
-                  <n-switch :value="!!p.public" :loading="!!publicPending[p.id]" size="small" @update:value="(v: boolean) => togglePublic(p, v)" />
+                  <span class="badge" :class="p.status === 'published' ? 'ok' : 'warn'">{{ p.status === 'published' ? '已发布' : '草稿' }}</span>
+                  <div v-if="p.pulled_at" class="form-hint">已被拉取</div>
                 </td>
                 <td class="nowrap">
-                  <n-switch :value="!!p.answers_released" :loading="!!releasePending[p.id]" size="small" @update:value="(v: boolean) => toggleReleased(p, v)" />
+                  <n-switch :value="!!p.public" :loading="!!publicPending[p.id]" :disabled="p.status !== 'published'" size="small" @update:value="(v: boolean) => togglePublic(p, v)" />
+                </td>
+                <td class="nowrap">
+                  <n-switch :value="!!p.answers_released" :loading="!!releasePending[p.id]" :disabled="p.status !== 'published'" size="small" @update:value="(v: boolean) => toggleReleased(p, v)" />
                 </td>
                 <td class="nowrap">{{ p.duration_min || 60 }} 分钟</td>
                 <td>{{ p.question_count ?? '-' }}</td>
@@ -51,9 +54,10 @@
                 <td class="nowrap">
                   <div class="actions">
                     <n-button size="small" @click="openPreview(p)">预览</n-button>
-                    <n-button size="small" type="primary" @click="openEdit(p)">编辑</n-button>
+                    <n-button v-if="p.status === 'draft'" size="small" type="primary" @click="openEdit(p)">编辑</n-button>
+                    <n-button v-if="p.status === 'draft'" size="small" type="success" :loading="!!publishPending[p.id]" @click="publish(p)">发布</n-button>
                     <n-button size="small" tag="a" :href="`/api/admin/papers/${encodeURIComponent(p.id)}/download`">下载</n-button>
-                    <n-button size="small" type="error" secondary @click="remove(p)">删除</n-button>
+                    <n-button v-if="p.status !== 'published' || !p.pulled_at" size="small" type="error" secondary @click="remove(p)">删除</n-button>
                   </div>
                 </td>
               </tr>
@@ -69,7 +73,7 @@
         </div>
         <template #footer>
           <div style="display: flex; justify-content: flex-end; gap: 10px">
-            <n-button v-if="previewDoc" type="primary" @click="editFromPreview">编辑此试卷</n-button>
+            <n-button v-if="previewDoc && previewDoc.status === 'draft'" type="primary" @click="editFromPreview">编辑此试卷</n-button>
             <n-button @click="showPreview = false">关闭</n-button>
           </div>
         </template>
@@ -90,6 +94,7 @@ const fb = useFeedback()
 const papers = ref<any[]>([])
 const publicPending = ref<Record<string, boolean>>({})
 const releasePending = ref<Record<string, boolean>>({})
+const publishPending = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const uploading = ref(false)
 const uploadHint = ref('')
@@ -130,7 +135,7 @@ async function onFileChange(ev: Event) {
     const fd = new FormData()
     fd.append('file', f, f.name)
     const p = await adminApi<any>('POST', '/api/admin/papers', fd)
-    fb.ok(`试卷已上传：「${p.title}」，共 ${p.question_count} 题，总分 ${p.total_score} 分`)
+    fb.ok(`试卷已上传为草稿：「${p.title}」，共 ${p.question_count} 题，总分 ${p.total_score} 分`)
     uploadHint.value = ''
     await load()
   } catch (e: any) {
@@ -155,7 +160,7 @@ function openEdit(p: any) {
 async function onSaved(doc: any) {
   editorOpen.value = false
   await load()
-  fb.ok(`试卷已保存：「${doc.title}」，共 ${doc.question_count} 题，总分 ${doc.total_score} 分`)
+  fb.ok(`草稿已保存：「${doc.title}」，共 ${doc.question_count} 题，总分 ${doc.total_score} 分`)
 }
 
 async function openPreview(p: any) {
@@ -181,6 +186,21 @@ function editFromPreview() {
   window.scrollTo(0, 0)
 }
 
+async function publish(p: any) {
+  if (publishPending.value[p.id]) return
+  if (!(await fb.confirm('发布后试卷内容将被锁定，不能编辑；在教师机拉取前仍可删除。确定发布？', '确认发布？'))) return
+  publishPending.value[p.id] = true
+  try {
+    await adminApi('POST', `/api/admin/papers/${encodeURIComponent(p.id)}/publish`, {})
+    fb.ok(`已发布「${p.title}」，默认允许教师机拉取`)
+    await load()
+  } catch (e: any) {
+    fb.error(e.message || '发布失败')
+  } finally {
+    publishPending.value[p.id] = false
+  }
+}
+
 async function togglePublic(p: any, value: boolean) {
   if (publicPending.value[p.id]) return
   publicPending.value[p.id] = true
@@ -199,7 +219,7 @@ async function togglePublic(p: any, value: boolean) {
 
 async function toggleReleased(p: any, value: boolean) {
   if (releasePending.value[p.id]) return
-  if (value && !(await fb.confirm('发布后，各机房可按版本获取本卷及历史版本的答案和隐藏用例。请确认所有相关场次均已收卷。', '确认发布答案？'))) return
+  if (value && !(await fb.confirm('发布后，各机房可获取本试卷的答案和隐藏用例。请确认所有相关场次均已收卷。', '确认发布答案？'))) return
   releasePending.value[p.id] = true
   const prev = p.answers_released
   p.answers_released = value
@@ -215,7 +235,7 @@ async function toggleReleased(p: any, value: boolean) {
 }
 
 async function remove(p: any) {
-  if (!(await fb.confirm('删除会同时移除历史版本，未判分的旧场次将无法获取答案。确定删除？'))) return
+  if (!(await fb.confirm(p.status === 'draft' ? '确定删除这份草稿试卷？' : '该试卷尚未被教师机拉取，确定删除？删除后不可恢复。'))) return
   try {
     await adminApi('DELETE', '/api/admin/papers/' + encodeURIComponent(p.id))
     fb.ok('已删除')

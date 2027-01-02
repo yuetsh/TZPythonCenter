@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ type testEnv struct {
 	t      *testing.T
 	srv    *httptest.Server
 	svc    *service.Service
+	db     *sql.DB
 	client *http.Client
 	csrf   string
 }
@@ -48,7 +50,7 @@ func setup(t *testing.T) *testEnv {
 	h := New(svc, "test-center", tzpythoncenter.WebFS())
 	srv := httptest.NewServer(h.Handler())
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, svc: svc, client: &http.Client{Jar: jar}}
+	return &testEnv{t: t, srv: srv, svc: svc, db: db, client: &http.Client{Jar: jar}}
 }
 
 func testPayload(t *testing.T, roomID, examID string, recs ...model.ReportRecord) []byte {

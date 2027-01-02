@@ -83,9 +83,6 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 		scoreMap := make(map[string]string, len(d.Scores))
 		for _, sc := range d.Scores {
 			scoreMap[sc.QuestionID] = fmtScore(sc.Score)
-			if sc.Source == "void" {
-				scoreMap[sc.QuestionID] = "作废"
-			}
 		}
 		for _, q := range qids {
 			rec = append(rec, scoreMap[q])

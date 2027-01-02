@@ -1,33 +1,31 @@
 <template>
   <div>
+    <div v-if="loading" class="empty">加载中…</div>
+    <template v-else>
     <div class="panel">
       <div class="panel-title-row">
-        <h3>{{ form.id ? '编辑试卷' : '新建试卷' }}</h3>
+        <h3>{{ form.id ? '编辑草稿' : '新建试卷' }}</h3>
         <div class="actions">
           <n-button :disabled="saving" @click="emit('cancel')">返回列表</n-button>
           <n-button type="primary" :disabled="saving" :loading="saving" @click="savePaper">{{ saving ? '保存中…' : '保存试卷' }}</n-button>
         </div>
       </div>
-      <div v-if="form.id" class="form-hint">保存将生成新版本并关闭答案发布。已有场次继续使用原卷。</div>
-      <div v-if="loading" class="empty">加载中…</div>
-      <template v-else>
-        <n-alert v-if="editError" type="error" :bordered="false" style="margin-bottom: 12px">{{ editError }}</n-alert>
-        <div class="form-row">
-          <label>试卷标题</label>
-          <div class="ctl"><n-input v-model:value="form.title" placeholder="如：2026 学年第一学期 Python 技能测试" :maxlength="120" /></div>
+      <div v-if="form.id" class="form-hint">当前为草稿，可继续修改；发布后内容将被锁定。</div>
+      <n-alert v-if="editError" type="error" :bordered="false" style="margin-bottom: 12px">{{ editError }}</n-alert>
+      <div class="form-row">
+        <label>试卷标题</label>
+        <div class="ctl"><n-input v-model:value="form.title" placeholder="如：2026 学年第一学期 Python 技能测试" :maxlength="120" /></div>
+      </div>
+      <div class="form-row">
+        <label>考试时长（分钟）</label>
+        <div class="ctl" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap">
+          <n-input-number v-model:value="form.duration_min" :min="1" :max="600" style="width: 130px" />
+          <n-checkbox v-model:checked="form.multiple_partial">多选题少选得一半分（错选 0 分）</n-checkbox>
         </div>
-        <div class="form-row">
-          <label>考试时长（分钟）</label>
-          <div class="ctl" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap">
-            <n-input-number v-model:value="form.duration_min" :min="1" :max="600" style="width: 130px" />
-            <n-checkbox v-model:checked="form.multiple_partial">多选题少选得一半分（错选 0 分）</n-checkbox>
-          </div>
-        </div>
-      </template>
+      </div>
     </div>
 
-    <template v-if="!loading">
-      <div v-for="(q, qi) in form.questions" :key="q._key" class="panel q-edit">
+    <div v-for="(q, qi) in form.questions" :key="q._key" class="panel q-edit">
         <div class="panel-title-row">
           <div class="row">
             <strong>第 {{ qi + 1 }} 题</strong>
@@ -47,14 +45,8 @@
             <n-select :value="q.type" :options="typeOptions" style="width: 140px" @update:value="(v: string) => changeQType(q, v)" />
             <n-input-number v-model:value="q.score" :min="0.5" :step="0.5" style="width: 120px" />
             <span class="muted">分</span>
-            <span class="scoring-label">争议题处理</span>
-            <n-select v-model:value="q.scoring" class="scoring-select" :options="scoringOptions" style="width: 140px" />
           </div>
         </div>
-        <n-alert v-if="q.scoring" type="warning" :bordered="false" style="margin-bottom: 12px">
-          {{ q.scoring === 'void' ? `本题作废，试卷满分扣除 ${q.score} 分，其他题分值不变。` : `所有交卷学生本题均得 ${q.score} 分，包括本题未作答的学生。` }}
-          保留原题和作答，可恢复正常判分。
-        </n-alert>
 
         <div class="form-row" style="align-items: flex-start">
           <label style="padding-top: 6px">题干（富文本）</label>
@@ -191,7 +183,7 @@
           <n-button :disabled="saving" @click="emit('cancel')">返回列表</n-button>
           <n-button type="primary" :disabled="saving" :loading="saving" @click="savePaper">{{ saving ? '保存中…' : '保存试卷' }}</n-button>
         </div>
-      </div>
+    </div>
     </template>
   </div>
 </template>
@@ -222,15 +214,9 @@ const typeOptions = [
   { label: '程序题(Python)', value: 'program' },
 ]
 
-const scoringOptions = [
-  { label: '正常判分', value: '' },
-  { label: '全员给分', value: 'full_credit' },
-  { label: '作废', value: 'void' },
-]
-const originalScoring = new Map<string, string>()
 const totalScore = computed(() => {
   let s = 0
-  for (const q of form.questions) if (q.scoring !== 'void') s += Number(q.score) || 0
+  for (const q of form.questions) s += Number(q.score) || 0
   return Math.round(s * 100) / 100
 })
 
@@ -240,7 +226,7 @@ function typeLabel(t: string) {
 }
 
 function makeQuestion(type: string, id: string): any {
-  const base: any = { _key: ++keySeq, id, type, scoring: '', stem: '', score: type === 'program' ? 20 : 2 }
+  const base: any = { _key: ++keySeq, id, type, stem: '', score: type === 'program' ? 20 : 2 }
   if (type === 'single' || type === 'multiple') {
     base.options = [
       { key: 'A', text: '' },
@@ -377,6 +363,7 @@ async function load() {
     Object.assign(form, { id: '', title: '', duration_min: 60, multiple_partial: true, questions: [] })
     return
   }
+  form.id = props.paperId
   loading.value = true
   try {
     const d = await adminApi<any>('GET', `/api/admin/papers/${encodeURIComponent(props.paperId)}`)
@@ -388,8 +375,6 @@ async function load() {
       const nq = makeQuestion(q.type, q.id)
       nq.stem = q.stem || ''
       nq.score = q.score
-      nq.scoring = q.scoring || ''
-      originalScoring.set(q.id, nq.scoring)
       if (q.type === 'single' || q.type === 'multiple') {
         nq.options = (q.options || []).map((o: any) => ({ key: o.key, text: o.text }))
         nq.answer = Array.isArray(q.answer) ? q.answer.slice() : []
@@ -432,7 +417,7 @@ async function savePaper() {
     return
   }
   const questions = form.questions.map((q: any) => {
-    const base: any = { id: (q.id || '').trim(), type: q.type, scoring: q.scoring || undefined, stem: q.stem || '', score: Number(q.score) || 0 }
+    const base: any = { id: (q.id || '').trim(), type: q.type, stem: q.stem || '', score: Number(q.score) || 0 }
     if (q.type === 'single' || q.type === 'multiple') {
       base.options = (q.options || []).map((o: any) => ({ key: (o.key || '').trim(), text: (o.text || '').trim() }))
       base.answer = Array.isArray(q.answer) ? q.answer.slice() : []
@@ -461,16 +446,6 @@ async function savePaper() {
   }
   saving.value = true
   try {
-    const changes: string[] = []
-    questions.forEach((q: any, i: number) => {
-      if ((originalScoring.get(q.id) || '') === (q.scoring || '')) return
-      const label = scoringOptions.find(o => o.value === (q.scoring || ''))?.label
-      changes.push(`第 ${i + 1} 题${label}`)
-    })
-    if (changes.length) {
-      const msg = `${changes.join('、')}。保存后试卷满分为 ${totalScore.value} 分。调整只对新版生效。已安排的场次继续使用原卷和原计分规则。`
-      if (!(await fb.confirm(msg, '确认保存新版计分规则？'))) return
-    }
     const doc = await adminApi<any>('POST', '/api/admin/papers/save', payload)
     emit('saved', doc)
   } catch (e: any) {
@@ -485,7 +460,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.scoring-label { margin-left: 12px; color: var(--muted); }
 .q-edit .ctl.row { flex-wrap: wrap; }
 .tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 640px) {

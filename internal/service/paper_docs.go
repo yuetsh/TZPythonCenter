@@ -161,9 +161,6 @@ func sanitizeAndValidatePaper(p *model.Paper) error {
 			return fmt.Errorf("题号重复：%s", q.ID)
 		}
 		seen[q.ID] = true
-		if q.Scoring != "" && q.Scoring != "full_credit" && q.Scoring != "void" {
-			return fmt.Errorf("题目 %s 的计分方式无效", q.ID)
-		}
 		if q.Score <= 0 {
 			return fmt.Errorf("题目 %s 分值必须大于 0", q.ID)
 		}

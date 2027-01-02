@@ -79,8 +79,6 @@
           <span v-if="overview.wrong" class="badge err">错误 {{ overview.wrong }}</span>
           <span v-if="overview.empty" class="badge">未作答 {{ overview.empty }}</span>
           <span v-if="overview.pending" class="badge warn">待判分 {{ overview.pending }}</span>
-          <span v-if="overview.full" class="badge info">全员给分 {{ overview.full }}</span>
-          <span v-if="overview.void" class="badge warn">作废 {{ overview.void }}</span>
         </div>
 
         <div class="kv compact-kv">
@@ -408,8 +406,7 @@ function rawBlank(item: QItem, bi: number): string {
 }
 
 function hasIndividualVerdict(item: QItem) {
-  return !['void', 'full_credit', 'run_ok'].includes(item.score?.source) &&
-    !['void', 'full_credit'].includes(item.paper?.scoring) && item.score?.score != null
+  return item.score?.source !== 'run_ok' && item.score?.score != null
 }
 
 function blankOk(item: QItem, b: any, v: string): boolean | null {
@@ -627,8 +624,6 @@ function questionState(item: QItem): Verdict {
   const s = item.score
   const q = item.paper
   const type = item.type
-  if (s?.source === 'void' || q?.scoring === 'void') return { state: 'void', text: '作废', cls: 'warn' }
-  if (s?.source === 'full_credit' || q?.scoring === 'full_credit') return { state: 'full_credit', text: '全员给分', cls: 'info' }
   if (!s) {
     return rawAnswerEmpty(item)
       ? { state: 'empty', text: '未作答', cls: 'muted' }
@@ -660,10 +655,6 @@ function stateBoxClass(state: string): string {
 function scoreDisplay(item: QItem): string {
   const q = item.paper
   const s = item.score
-  if (q?.scoring === 'void' || s?.source === 'void') {
-    const orig = Number(q?.score ?? 0)
-    return orig > 0 ? `原 ${scoreText(orig)} 分` : ''
-  }
   if (!s) {
     const max = Number(q?.score ?? 0)
     return max > 0 ? `— / ${scoreText(max)} 分` : '—'
@@ -678,8 +669,6 @@ function sourceLabel(item: QItem): string {
   if (!s) return '未评分'
   const m: Record<string, string> = {
     objective: '自动判分',
-    void: '作废',
-    full_credit: '全员给分',
     run_ok: '运行全部通过',
     run_partial: '运行部分通过',
     run_fail: '运行未通过',
@@ -768,7 +757,7 @@ const questionCards = computed<QCard[]>(() => {
 })
 
 const overview = computed(() => {
-  const stats = { total: 0, correct: 0, partial: 0, wrong: 0, empty: 0, pending: 0, void: 0, full: 0, maxTotal: 0, hasMax: false }
+  const stats = { total: 0, correct: 0, partial: 0, wrong: 0, empty: 0, pending: 0, maxTotal: 0, hasMax: false }
   for (const item of questionCards.value) {
     stats.total++
     const st = item.verdict.state
@@ -777,14 +766,10 @@ const overview = computed(() => {
     else if (st === 'wrong') stats.wrong++
     else if (st === 'empty') stats.empty++
     else if (st === 'pending') stats.pending++
-    else if (st === 'void') stats.void++
-    else if (st === 'full_credit') stats.full++
-    if (st !== 'void') {
-      const m = Number(item.score?.max_score ?? item.paper?.score ?? 0)
-      if (m > 0) {
-        stats.maxTotal += m
-        stats.hasMax = true
-      }
+    const m = Number(item.score?.max_score ?? item.paper?.score ?? 0)
+    if (m > 0) {
+      stats.maxTotal += m
+      stats.hasMax = true
     }
   }
   return stats

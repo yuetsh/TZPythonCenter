@@ -14,7 +14,7 @@ func TestVersionedReportsAndSnapshots(t *testing.T) {
 	}
 	send := func(no string, v, total int, stem string) map[string]any {
 		t.Helper()
-		body, err := json.Marshal(map[string]any{"exam_id": "e", "session_id": "ss", "paper_version": stem,
+		body, err := json.Marshal(map[string]any{"exam_id": "e", "session_id": "ss",
 			"questions": []any{map[string]any{"id": "q", "type": "judge", "stem": stem}},
 			"records":   []any{map[string]any{"exam_no": no, "client_uuid": "id-" + no, "revision": 2, "score_version": v, "total_score": total, "updated_at": "2027-01-02T00:00:00Z"}}})
 		if err != nil {

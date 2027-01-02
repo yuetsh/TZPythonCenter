@@ -33,7 +33,6 @@ type ReportQuestion struct {
 	Type         string          `json:"type"`
 	Stem         string          `json:"stem,omitempty"`
 	Score        float64         `json:"score"`
-	Scoring      string          `json:"scoring,omitempty"`
 	Options      []ReportOption  `json:"options,omitempty"`
 	Answer       json.RawMessage `json:"answer,omitempty"`
 	Blanks       []ReportBlank   `json:"blanks,omitempty"`
@@ -43,7 +42,6 @@ type ReportQuestion struct {
 
 // ReportPaper 是一份试卷的题目快照（不含测试用例等判分细节）。
 type ReportPaper struct {
-	Version         string           `json:"version,omitempty"`
 	MultiplePartial bool             `json:"multiple_partial"`
 	Questions       []ReportQuestion `json:"questions"`
 }
@@ -71,7 +69,6 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	PaperVersion    string           `json:"paper_version,omitempty"`
 	RoomID          string           `json:"room_id"`
 	School          string           `json:"school,omitempty"`
 	RoomName        string           `json:"room_name,omitempty"`

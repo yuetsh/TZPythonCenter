@@ -1,9 +1,7 @@
 package service
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,8 +15,6 @@ import (
 
 // Paper 是数据中心试卷库中的一份试卷元信息（不含内容）。
 type Paper struct {
-	FullCreditCount int     `json:"full_credit_count,omitempty"`
-	VoidCount       int     `json:"void_count,omitempty"`
 	ID              string  `json:"id"`
 	Title           string  `json:"title"`
 	Filename        string  `json:"filename"`
@@ -30,23 +26,23 @@ type Paper struct {
 	UpdatedAt       string  `json:"updated_at"`
 	Public          bool    `json:"public"`
 	AnswersReleased bool    `json:"answers_released"`
-	Version         string  `json:"version,omitempty"`
+	Status          string  `json:"status"`
+	PulledAt        string  `json:"pulled_at,omitempty"`
 }
 
-// paperContentVersion 计算试卷内容版本号（含题目、答案、测试用例与评分规则）。
-func paperContentVersion(paperJSON string) string {
-	sum := sha256.Sum256([]byte(paperJSON))
-	return hex.EncodeToString(sum[:])[:16]
-}
+const (
+	paperStatusDraft     = "draft"
+	paperStatusPublished = "published"
+)
 
-// PaperDoc 是试卷的结构化内容，用于管理台预览与编辑。
+// PaperDoc 是试卷的结构化内容，用于管理台预览。
 type PaperDoc struct {
 	Paper
 	MultiplePartial bool             `json:"multiple_partial"`
 	Questions       []model.Question `json:"questions"`
 }
 
-// PaperDocInput 是新建/保存试卷的入参。
+// PaperDocInput 是新建试卷的入参。
 type PaperDocInput struct {
 	ID              string           `json:"id"`
 	Title           string           `json:"title"`
@@ -77,16 +73,8 @@ func sanitizePaperFilename(name string) string {
 
 func (p *Paper) countQuestions(questions []model.Question) {
 	p.QuestionCount = len(questions)
-	p.FullCreditCount, p.VoidCount = 0, 0
 	total := 0.0
 	for _, q := range questions {
-		switch q.Scoring {
-		case "void":
-			p.VoidCount++
-			continue
-		case "full_credit":
-			p.FullCreditCount++
-		}
 		total += q.Score
 	}
 	p.TotalScore = float64(int(total*100+0.5)) / 100
@@ -126,7 +114,7 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 			DurationMin: parsed.DurationMin,
 			CreatedAt:   now,
 			UpdatedAt:   now,
-			Public:      true,
+			Status:      paperStatusDraft,
 		},
 		MultiplePartial: parsed.Paper.MultiplePartial,
 		Questions:       parsed.Paper.Questions,
@@ -142,14 +130,13 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 	if err != nil {
 		return Paper{}, err
 	}
-	doc.Version = paperContentVersion(string(paperJSON))
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Paper{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,?,0,?)`,
+		doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
 		return Paper{}, err
 	}
 	for _, img := range parsed.Images {
@@ -167,7 +154,7 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 
 // ListPapers 返回试卷库列表（按最近更新倒序，不含文件内容）。
 func (s *Service) ListPapers() ([]Paper, error) {
-	rows, err := s.db.Query(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, paper_json
+	rows, err := s.db.Query(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, status, pulled_at, paper_json
 		FROM papers ORDER BY updated_at DESC, created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
@@ -182,14 +169,13 @@ func (s *Service) ListPapers() ([]Paper, error) {
 		var p Paper
 		var paperJSON string
 		var public, answersReleased int
-		if err := rows.Scan(&p.ID, &p.Title, &p.Filename, &p.Size, &p.DurationMin, &p.CreatedAt, &p.UpdatedAt, &public, &answersReleased, &paperJSON); err != nil {
+		if err := rows.Scan(&p.ID, &p.Title, &p.Filename, &p.Size, &p.DurationMin, &p.CreatedAt, &p.UpdatedAt, &public, &answersReleased, &p.Status, &p.PulledAt, &paperJSON); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		p.Public = public == 1
 		p.AnswersReleased = answersReleased == 1
 		if paperJSON != "" {
-			p.Version = paperContentVersion(paperJSON)
 			if paper, perr := model.ParsePaper(paperJSON); perr == nil {
 				p.countQuestions(paper.Questions)
 			}
@@ -224,7 +210,7 @@ func (s *Service) ListPublicPapers() ([]Paper, error) {
 	}
 	out := make([]Paper, 0, len(list))
 	for _, p := range list {
-		if p.Public {
+		if p.Status == paperStatusPublished && p.Public {
 			out = append(out, p)
 		}
 	}
@@ -236,6 +222,17 @@ func (s *Service) SetPaperPublic(id string, public bool) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return notFound("试卷不存在或已被删除")
+	}
+	var status string
+	err := s.db.QueryRow(`SELECT status FROM papers WHERE id=?`, id).Scan(&status)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return notFound("试卷不存在或已被删除")
+		}
+		return err
+	}
+	if status != paperStatusPublished {
+		return forbidden("草稿试卷不能设置允许拉取，请先发布")
 	}
 	val := 0
 	if public {
@@ -257,6 +254,17 @@ func (s *Service) SetPaperAnswersReleased(id string, released bool) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return notFound("试卷不存在或已被删除")
+	}
+	var status string
+	err := s.db.QueryRow(`SELECT status FROM papers WHERE id=?`, id).Scan(&status)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return notFound("试卷不存在或已被删除")
+		}
+		return err
+	}
+	if status != paperStatusPublished {
+		return forbidden("草稿试卷不能发布答案，请先发布试卷")
 	}
 	val := 0
 	if released {
@@ -287,8 +295,8 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 	var paperJSON string
 	var content []byte
 	var public, answersReleased int
-	err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, paper_json, content FROM papers WHERE id=?`, id).
-		Scan(&doc.ID, &doc.Title, &doc.Filename, &doc.Size, &doc.DurationMin, &doc.CreatedAt, &doc.UpdatedAt, &public, &answersReleased, &paperJSON, &content)
+	err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, status, pulled_at, paper_json, content FROM papers WHERE id=?`, id).
+		Scan(&doc.ID, &doc.Title, &doc.Filename, &doc.Size, &doc.DurationMin, &doc.CreatedAt, &doc.UpdatedAt, &public, &answersReleased, &doc.Status, &doc.PulledAt, &paperJSON, &content)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notFound("试卷不存在或已被删除")
@@ -317,7 +325,6 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 		if merr != nil {
 			return nil, merr
 		}
-		doc.Version = paperContentVersion(string(marshaled))
 		tx, txerr := s.db.Begin()
 		if txerr != nil {
 			return nil, txerr
@@ -347,7 +354,6 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 	}
 	doc.MultiplePartial = paper.MultiplePartial
 	doc.Questions = paper.Questions
-	doc.Version = paperContentVersion(paperJSON)
 	doc.countQuestions(doc.Questions)
 	if doc.Questions == nil {
 		doc.Questions = []model.Question{}
@@ -432,7 +438,7 @@ func processStemImages(stem, paperID string, existing, newImgs map[string]PaperI
 	return out, nil
 }
 
-// SavePaperDoc 新建或更新试卷（结构化内容）。
+// SavePaperDoc 新建或编辑草稿试卷。已发布试卷不允许编辑。
 func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {
@@ -446,21 +452,21 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	}
 	id := strings.TrimSpace(in.ID)
 	isNew := id == ""
-	var existing Paper
+	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	existingImages := map[string]PaperImage{}
 	if isNew {
 		id = auth.RandomToken(12)
 	} else {
-		var paperJSON string
-		var public int
-		err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, paper_json FROM papers WHERE id=?`, id).
-			Scan(&existing.ID, &existing.Title, &existing.Filename, &existing.Size, &existing.DurationMin, &existing.CreatedAt, &existing.UpdatedAt, &public, &paperJSON)
-		existing.Public = public == 1
+		var status string
+		err := s.db.QueryRow(`SELECT created_at, status FROM papers WHERE id=?`, id).Scan(&createdAt, &status)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, notFound("试卷不存在或已被删除")
 			}
 			return nil, err
+		}
+		if status != paperStatusDraft {
+			return nil, forbidden("已发布试卷不能编辑，请新建试卷")
 		}
 		existingImages, err = s.loadPaperImages(id)
 		if err != nil {
@@ -497,23 +503,15 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 		Paper: Paper{
 			ID:          id,
 			Title:       in.Title,
-			Filename:    existing.Filename,
+			Filename:    sanitizePaperFilename(in.Title + ".json"),
 			DurationMin: in.DurationMin,
-			CreatedAt:   existing.CreatedAt,
+			CreatedAt:   createdAt,
 			UpdatedAt:   now,
+			Status:      paperStatusDraft,
 		},
 		MultiplePartial: paper.MultiplePartial,
 		Questions:       paper.Questions,
 	}
-	doc.Public = true
-	if isNew {
-		doc.CreatedAt = now
-		doc.Filename = sanitizePaperFilename(in.Title + ".json")
-	} else {
-		doc.Public = existing.Public
-		doc.AnswersReleased = false
-	}
-	doc.Version = paperContentVersion(string(paperJSON))
 	doc.countQuestions(doc.Questions)
 	allImages := map[string]PaperImage{}
 	for name := range keep {
@@ -535,25 +533,18 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	}
 	defer tx.Rollback()
 	if isNew {
-		if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt); err != nil {
+		if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,?,0,?)`,
+			doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
 			return nil, err
 		}
 	} else {
-		// 在同一事务中归档实际被覆盖的版本，避免并发编辑遗漏中间版本。
-		var previous string
-		if err := tx.QueryRow(`SELECT paper_json FROM papers WHERE id=?`, doc.ID).Scan(&previous); err != nil {
+		res, err := tx.Exec(`UPDATE papers SET title=?, filename=?, size=?, content=?, paper_json=?, duration_min=?, updated_at=? WHERE id=? AND status=?`,
+			doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.UpdatedAt, doc.ID, paperStatusDraft)
+		if err != nil {
 			return nil, err
 		}
-		if previous != "" {
-			if _, err := tx.Exec(`INSERT INTO paper_versions(paper_id, version, updated_at, paper_json, content)
-                SELECT id, ?, updated_at, paper_json, content FROM papers WHERE id=?`, paperContentVersion(previous), doc.ID); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := tx.Exec(`UPDATE papers SET answers_released=0, title=?, filename=?, size=?, content=?, paper_json=?, duration_min=?, updated_at=? WHERE id=?`,
-			doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.UpdatedAt, doc.ID); err != nil {
-			return nil, err
+		if n, _ := res.RowsAffected(); n != 1 {
+			return nil, forbidden("已发布试卷不能编辑，请新建试卷")
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM paper_images WHERE paper_id=?`, doc.ID); err != nil {
@@ -568,7 +559,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	s.logf("试卷已保存 %s: %s (%s, %d 题, %d bytes)", doc.ID, doc.Title, doc.Filename, doc.QuestionCount, doc.Size)
+	s.logf("试卷草稿已保存 %s: %s (%s, %d 题, %d bytes)", doc.ID, doc.Title, doc.Filename, doc.QuestionCount, doc.Size)
 	return doc, nil
 }
 
@@ -579,14 +570,14 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 	if err != nil {
 		return Paper{}, nil, "", err
 	}
-	if !includeAnswers && !doc.Public {
+	if !includeAnswers && (doc.Status != paperStatusPublished || !doc.Public) {
 		return Paper{}, nil, "", forbidden("该试卷未开放拉取")
 	}
 	images, err := s.loadPaperImages(doc.ID)
 	if err != nil {
 		return Paper{}, nil, "", err
 	}
-	// 两次读取之间可能发生编辑。只打包与题干同一版本的图片。
+	// 两次读取之间试卷可能被删除或变化。只打包与题干同一版本的图片。
 	var stamp string
 	if err := s.db.QueryRow("SELECT updated_at FROM papers WHERE id=?", doc.ID).Scan(&stamp); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -601,6 +592,11 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 	if err != nil {
 		return Paper{}, nil, "", err
 	}
+	if !includeAnswers {
+		if _, err := s.db.Exec(`UPDATE papers SET pulled_at=? WHERE id=? AND pulled_at=''`, time.Now().UTC().Format(time.RFC3339Nano), doc.ID); err != nil {
+			return Paper{}, nil, "", err
+		}
+	}
 	p := doc.Paper
 	p.Filename = filename
 	p.Size = int64(len(data))
@@ -610,7 +606,6 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 // PaperAnswerItem 是试卷单题的答案信息，供教师机考后获取用于判分。
 type PaperAnswerItem struct {
 	RunInput  string            `json:"run_input,omitempty"`
-	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
 	Answer    json.RawMessage   `json:"answer,omitempty"`
@@ -621,50 +616,22 @@ type PaperAnswerItem struct {
 
 // PaperAnswers 是一份试卷的答案集合。
 type PaperAnswers struct {
-	UpdatedAt string            `json:"updated_at"`
 	PaperID   string            `json:"paper_id"`
-	Version   string            `json:"version,omitempty"`
 	Questions []PaperAnswerItem `json:"questions"`
 }
 
-// GetPaperAnswers 返回试卷各题的正确答案/参考答案（仅限凭上报令牌的教师机在考后获取）。
-func (s *Service) GetPaperAnswers(id string) (*PaperAnswers, error) {
-	return s.PaperAnswersForVersion(id, "", "")
-}
-
-// 发布开关由中心统一控制，历史版本仅允许精确查询。
-func (s *Service) PaperAnswersForVersion(id, version, updatedAt string) (*PaperAnswers, error) {
-	if (version == "") != (updatedAt == "") {
-		return nil, badRequest("需同时指定试卷版本和更新时间")
-	}
+// PaperAnswers 返回当前试卷各题的正确答案/参考答案（仅限凭上报令牌的教师机在考后获取）。
+func (s *Service) PaperAnswers(id string) (*PaperAnswers, error) {
 	doc, err := s.GetPaperDoc(id)
 	if err != nil {
 		return nil, err
 	}
-	if !doc.AnswersReleased {
+	if doc.Status != paperStatusPublished || !doc.AnswersReleased {
 		return nil, forbidden("数据中心尚未发布该试卷的答案")
 	}
-	if version != "" && (doc.Version != version || doc.UpdatedAt != updatedAt) {
-		var raw string
-		err = s.db.QueryRow(`SELECT paper_json FROM paper_versions WHERE paper_id=? AND version=? AND updated_at=?`, doc.ID, version, updatedAt).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, forbidden("未找到场次原卷，请联系考务组核对历史版本")
-		}
-		if err != nil {
-			return nil, err
-		}
-		if paperContentVersion(raw) != version {
-			return nil, forbidden("历史试卷版本异常")
-		}
-		paper, err := model.ParsePaper(raw)
-		if err != nil {
-			return nil, err
-		}
-		doc.Version, doc.UpdatedAt, doc.Questions = version, updatedAt, paper.Questions
-	}
-	out := &PaperAnswers{PaperID: doc.ID, UpdatedAt: doc.UpdatedAt, Version: doc.Version, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
+	out := &PaperAnswers{PaperID: doc.ID, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
 	for _, q := range doc.Questions {
-		item := PaperAnswerItem{ID: q.ID, Type: q.Type, Scoring: q.Scoring}
+		item := PaperAnswerItem{ID: q.ID, Type: q.Type}
 		switch q.Type {
 		case "program":
 			item.Reference = q.Reference
@@ -696,7 +663,40 @@ func (s *Service) GetPaperImage(id, name string) (string, []byte, error) {
 	return mime, data, nil
 }
 
-// DeletePaper 从试卷库删除一份试卷及其图片。
+// PublishPaper 发布草稿试卷。发布后内容锁定，默认允许教师机拉取。
+func (s *Service) PublishPaper(id string) (*Paper, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, notFound("试卷不存在或已被删除")
+	}
+	doc, err := s.ensurePaperDoc(id)
+	if err != nil {
+		return nil, err
+	}
+	if doc.Status == paperStatusPublished {
+		return nil, forbidden("试卷已发布，不能重复发布")
+	}
+	paper := model.Paper{MultiplePartial: doc.MultiplePartial, Questions: doc.Questions}
+	if err := sanitizeAndValidatePaper(&paper); err != nil {
+		return nil, badRequest("试卷内容不完整，无法发布：" + err.Error())
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.Exec(`UPDATE papers SET status=?, public=1, updated_at=? WHERE id=? AND status=?`,
+		paperStatusPublished, now, id, paperStatusDraft)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, notFound("试卷不存在或已被删除")
+	}
+	doc.Status = paperStatusPublished
+	doc.Public = true
+	doc.UpdatedAt = now
+	s.logf("试卷已发布 %s: %s", doc.ID, doc.Title)
+	return &doc.Paper, nil
+}
+
+// DeletePaper 删除草稿试卷，或删除已发布但从未被教师机拉取的试卷。
 func (s *Service) DeletePaper(id string) error {
 	id = strings.TrimSpace(id)
 	tx, err := s.db.Begin()
@@ -704,6 +704,16 @@ func (s *Service) DeletePaper(id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	var status, pulledAt string
+	if err := tx.QueryRow(`SELECT status, pulled_at FROM papers WHERE id=?`, id).Scan(&status, &pulledAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return notFound("试卷不存在或已被删除")
+		}
+		return err
+	}
+	if status == paperStatusPublished && pulledAt != "" {
+		return forbidden("试卷已被教师机拉取，不能删除")
+	}
 	if _, err := tx.Exec(`DELETE FROM paper_images WHERE paper_id=?`, id); err != nil {
 		return err
 	}

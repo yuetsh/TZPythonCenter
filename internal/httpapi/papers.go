@@ -50,10 +50,6 @@ func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAn
 		s.respondErr(w, err)
 		return
 	}
-	w.Header().Set("X-Paper-Updated-At", p.UpdatedAt)
-	if p.Version != "" {
-		w.Header().Set("X-Paper-Version", p.Version)
-	}
 	name := filename
 	if name == "" {
 		name = p.Filename
@@ -78,7 +74,7 @@ func (s *Server) publicPaperAnswers(w http.ResponseWriter, r *http.Request) {
 		s.respondErr(w, err)
 		return
 	}
-	answers, err := s.svc.PaperAnswersForVersion(chi.URLParam(r, "id"), r.URL.Query().Get("version"), r.URL.Query().Get("updated_at"))
+	answers, err := s.svc.PaperAnswers(chi.URLParam(r, "id"))
 	if err != nil {
 		s.respondErr(w, err)
 		return
@@ -238,4 +234,13 @@ func (s *Server) adminDeletePaper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, nil)
+}
+
+func (s *Server) adminPublishPaper(w http.ResponseWriter, r *http.Request) {
+	p, err := s.svc.PublishPaper(chi.URLParam(r, "id"))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, p)
 }

@@ -364,7 +364,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 
 	var paperJSON, snapshotKey string
 	if len(batch.Questions) > 0 {
-		pb, perr := json.Marshal(model.ReportPaper{Version: batch.PaperVersion, MultiplePartial: batch.MultiplePartial, Questions: batch.Questions})
+		pb, perr := json.Marshal(model.ReportPaper{MultiplePartial: batch.MultiplePartial, Questions: batch.Questions})
 		if perr != nil {
 			return IngestResult{}, perr
 		}

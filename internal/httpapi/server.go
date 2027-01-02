@@ -112,6 +112,7 @@ func (s *Server) routes() {
 			r.Get("/papers/{id}/images/{name}", s.adminPaperImage)
 			r.Put("/papers/{id}/public", s.adminSetPaperPublic)
 			r.Put("/papers/{id}/answers-release", s.adminSetPaperAnswersReleased)
+			r.Post("/papers/{id}/publish", s.adminPublishPaper)
 			r.Delete("/papers/{id}", s.adminDeletePaper)
 			r.Get("/rosters", s.adminListRosters)
 			r.Post("/rosters", s.adminUploadRoster)
