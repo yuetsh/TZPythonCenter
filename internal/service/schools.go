@@ -95,6 +95,15 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 	}
 	affectedRosters := []string{}
 	if newName != oldName {
+		var bound int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM room_bindings rb
+			JOIN report_tokens t ON t.id=rb.token_id
+			WHERE rb.status='approved' AND t.school=?`, oldName).Scan(&bound); err != nil {
+			return School{}, err
+		}
+		if bound > 0 {
+			return School{}, badRequest("该学校下有机房已被教师机绑定，请先解除绑定后再改名")
+		}
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM schools WHERE name=?`, newName).Scan(&n); err != nil {
 			return School{}, err

@@ -144,10 +144,15 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	if !ok {
 		return ReportToken{}, badRequest("学校不存在，请先添加学校")
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ReportToken{}, err
+	}
+	defer tx.Rollback()
 	// 检查令牌是否存在
 	var t ReportToken
 	var enabled int
-	err = s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
+	err = tx.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
 		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
 	if err == sql.ErrNoRows {
 		return ReportToken{}, notFound("令牌不存在")
@@ -155,16 +160,30 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	if err != nil {
 		return ReportToken{}, err
 	}
-	if _, err := s.db.Exec(`UPDATE report_tokens SET school=?, room_name=? WHERE id=?`, school, roomName, id); err != nil {
+	if school != t.School || roomName != t.RoomName {
+		var bound int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM room_bindings WHERE token_id=? AND status='approved'`, id).Scan(&bound); err != nil {
+			return ReportToken{}, err
+		}
+		if bound > 0 {
+			return ReportToken{}, badRequest("该机房已被教师机绑定，请先解除绑定后再修改学校或机房名称")
+		}
+	}
+	if _, err := tx.Exec(`UPDATE report_tokens SET school=?, room_name=? WHERE id=?`, school, roomName, id); err != nil {
 		return ReportToken{}, err
 	}
-	if _, err := s.db.Exec(`UPDATE submissions SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
+	if _, err := tx.Exec(`UPDATE submissions SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
 		return ReportToken{}, err
 	}
-	if _, err := s.db.Exec(`UPDATE report_batches SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
+	if _, err := tx.Exec(`UPDATE report_batches SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
 		return ReportToken{}, err
 	}
-	_, _ = s.db.Exec(`UPDATE room_bindings SET school=?, room_name=? WHERE token_id=?`, school, roomName, id)
+	if _, err := tx.Exec(`UPDATE room_bindings SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
+		return ReportToken{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ReportToken{}, err
+	}
 	t.School = school
 	t.RoomName = roomName
 	t.Enabled = enabled == 1
@@ -351,10 +370,8 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		if err != nil {
 			return IngestResult{}, err
 		}
-		recSchool := strings.TrimSpace(rec.School)
-		if recSchool == "" {
-			recSchool = school
-		}
+		// 学校以机房令牌绑定身份为准，记录里的 school 不覆盖令牌身份。
+		recSchool := school
 		cleaned = append(cleaned, cleanedRec{
 			rec: rec, examNo: examNo, examID: examID, roomID: recRoom,
 			sessionID: sessionID, sessionName: sessionName, school: recSchool,
