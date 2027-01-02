@@ -10,50 +10,6 @@
       </div>
     </div>
 
-    <div v-if="pendingBindings.length > 0" class="panel bind-panel">
-      <div class="panel-title-row">
-        <div>
-          <h3>待裁决的机房绑定（冲突）</h3>
-          <div class="muted" style="font-size: 12px; margin-top: 2px">机房未绑定时教师机自动完成绑定；此处为冲突申请（该机房已绑定其他教师机，或存在其他冲突），裁决后该教师机才能上报成绩和获取答案</div>
-        </div>
-        <div class="row" style="gap: 8px; align-items: center">
-          <span class="badge warn">{{ pendingBindings.length }} 条待裁决</span>
-          <n-button size="small" type="primary" :loading="bindAllBusy" :disabled="bindAllBusy" @click="approveAllBindings">全部通过</n-button>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>学校</th><th>机房</th><th>申请人 / 备注</th><th>教师机</th><th>来源 IP</th><th>申请时间</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="b in pendingBindings" :key="b.id">
-              <td>{{ b.school || '—' }}</td>
-              <td>
-                <div>{{ b.room_name || '—' }}</div>
-                <div v-if="b.bound_name || b.bound_ip || b.bound_remark" class="muted" style="font-size: 11px">
-                  当前已绑定：{{ [b.bound_remark, b.bound_name, b.bound_ip].filter(Boolean).join(' · ') }}
-                </div>
-              </td>
-              <td style="max-width: 220px; word-break: break-word">{{ b.remark || '—' }}</td>
-              <td>
-                <div>{{ b.client_name || '—' }}</div>
-                <div v-if="b.user_agent" class="muted mono" style="font-size: 11px; max-width: 220px; word-break: break-all" :title="b.user_agent">{{ b.user_agent }}</div>
-              </td>
-              <td class="mono">{{ b.client_ip || '—' }}</td>
-              <td class="nowrap muted">{{ fmtDateTime(b.created_at) }}</td>
-              <td class="nowrap">
-                <div class="actions">
-                  <n-button size="small" type="primary" :loading="!!bindBusy[b.id]" @click="approveBinding(b)">通过</n-button>
-                  <n-button size="small" secondary :disabled="!!bindBusy[b.id]" @click="rejectBinding(b)">拒绝</n-button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
     <div class="panel">
       <div class="panel-title-row">
         <div>
@@ -87,7 +43,6 @@
               <div v-for="t in roomsOf(sc.name)" :key="t.id" class="room-chip" :class="{ bound: t.bound }" :title="roomBindTitle(t)">
                 <span class="bind-dot" :class="t.bound ? 'ok' : 'off'"></span>
                 <span class="room-chip-name">{{ tokenRoomName(t) }}</span>
-                <span v-if="t.pending_count > 0" class="bind-pending" :title="t.pending_count + ' 条绑定申请待确认'">待确认 {{ t.pending_count }}</span>
                 <button v-if="t.bound" class="icon-btn" type="button" title="解除绑定" aria-label="解除绑定" @click="unbindRoom(t)">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.84 12.25l1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71" /><path d="M5.17 11.75l-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71" /><line x1="8" y1="2" x2="8" y2="5" /><line x1="2" y1="8" x2="5" y2="8" /><line x1="16" y1="19" x2="16" y2="22" /><line x1="19" y1="16" x2="22" y2="16" /></svg>
                 </button>
@@ -120,7 +75,6 @@
               <div v-for="t in o.rooms" :key="t.id" class="room-chip" :class="{ bound: t.bound }" :title="roomBindTitle(t)">
                 <span class="bind-dot" :class="t.bound ? 'ok' : 'off'"></span>
                 <span class="room-chip-name">{{ tokenRoomName(t) }}</span>
-                <span v-if="t.pending_count > 0" class="bind-pending" :title="t.pending_count + ' 条绑定申请待确认'">待确认 {{ t.pending_count }}</span>
                 <button v-if="t.bound" class="icon-btn" type="button" title="解除绑定" aria-label="解除绑定" @click="unbindRoom(t)">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.84 12.25l1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71" /><path d="M5.17 11.75l-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71" /><line x1="8" y1="2" x2="8" y2="5" /><line x1="2" y1="8" x2="5" y2="8" /><line x1="16" y1="19" x2="16" y2="22" /><line x1="19" y1="16" x2="22" y2="16" /></svg>
                 </button>
@@ -184,9 +138,6 @@ const fb = useFeedback()
 
 const tokens = ref<any[]>([])
 const schools = ref<any[]>([])
-const bindings = ref<any[]>([])
-const bindBusy = reactive<Record<number, boolean>>({})
-const bindAllBusy = ref(false)
 const roomInputs = reactive<Record<string, string>>({})
 const newSchoolName = ref('')
 const loading = ref(false)
@@ -206,8 +157,6 @@ const editRoomName = ref('')
 function tokenRoomName(t: any) {
   return t.room_name || t.room_id || t.name || '—'
 }
-
-const pendingBindings = computed(() => (bindings.value || []).filter((b) => b.status === 'pending'))
 
 function roomBindTitle(t: any) {
   if (!t.bound) return '未绑定教师机'
@@ -260,14 +209,12 @@ const filteredOrphans = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const [ts, scs, bs] = await Promise.all([
+    const [ts, scs] = await Promise.all([
       adminApi<any[]>('GET', '/api/admin/tokens'),
       adminApi<any[]>('GET', '/api/admin/schools'),
-      adminApi<any[]>('GET', '/api/admin/room-bindings'),
     ])
     tokens.value = ts || []
     schools.value = scs || []
-    bindings.value = bs || []
     error.value = ''
   } catch (e: any) {
     error.value = e.message || '加载失败'
@@ -276,54 +223,8 @@ async function load() {
   }
 }
 
-async function approveBinding(b: any) {
-  if (bindBusy[b.id]) return
-  const host = b.client_name ? `（${b.client_name}）` : ''
-  if (!(await fb.confirm(`确认允许该教师机绑定机房「${b.school} / ${b.room_name}」${host}？该机房原绑定设备将失效。`))) return
-  bindBusy[b.id] = true
-  try {
-    await adminApi('POST', `/api/admin/room-bindings/${b.id}/approve`)
-    fb.ok('已通过绑定申请，教师机将自动完成绑定')
-    await load()
-  } catch (e: any) {
-    fb.error(e.message || '操作失败')
-  } finally {
-    bindBusy[b.id] = false
-  }
-}
-
-async function approveAllBindings() {
-  if (bindAllBusy.value || pendingBindings.value.length === 0) return
-  if (!(await fb.confirm(`确认通过全部 ${pendingBindings.value.length} 条待确认的机房绑定申请？每个机房原绑定设备将失效。`))) return
-  bindAllBusy.value = true
-  try {
-    const res = await adminApi<any>('POST', '/api/admin/room-bindings/approve-all')
-    fb.ok(`已通过 ${res.approved} 条绑定申请${res.skipped ? `，跳过 ${res.skipped} 条已失效申请` : ''}`)
-    await load()
-  } catch (e: any) {
-    fb.error(e.message || '操作失败')
-  } finally {
-    bindAllBusy.value = false
-  }
-}
-
-async function rejectBinding(b: any) {
-  if (bindBusy[b.id]) return
-  if (!(await fb.confirm(`拒绝该教师机绑定「${b.school} / ${b.room_name}」？`))) return
-  bindBusy[b.id] = true
-  try {
-    await adminApi('POST', `/api/admin/room-bindings/${b.id}/reject`)
-    fb.ok('已拒绝')
-    await load()
-  } catch (e: any) {
-    fb.error(e.message || '操作失败')
-  } finally {
-    bindBusy[b.id] = false
-  }
-}
-
 async function unbindRoom(t: any) {
-  if (!(await fb.confirm(`解除机房「${tokenRoomName(t)}」的绑定？原教师机将无法继续上报，需要重新绑定。`))) return
+  if (!(await fb.confirm(`解除机房「${tokenRoomName(t)}」的绑定？原教师机将无法继续使用数据中心功能，需删除所有数据后重新初始化并绑定。`))) return
   try {
     await adminApi('POST', `/api/admin/tokens/${t.id}/unbind`)
     fb.ok('已解除绑定')

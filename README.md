@@ -84,9 +84,9 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 ## 与教师机对接
 
 1. 先在中心管理台「学校与机房」添加学校，并在学校下添加机房（可提前把各校机房建好）。
-2. 教师机首次设置本机学校机房（或在「数据中心上报」页点击“绑定机房”）时，会自动向中心提交机房绑定申请：机房当前未被其他教师机绑定时**自动通过**，教师机直接取得机房令牌；若该机房已绑定其他教师机（或存在冲突），申请进入中心管理台「学校与机房」顶部的「待裁决的机房绑定」，管理员点击“通过”后教师机自动取得机房令牌。整个过程无需分发或填写任何上报码。
-   - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，本地调试可在「数据中心上报」页修改
-   - 绑定确认后，该教师机的成绩上报、拉取试卷/名单与考后取答案都会自动携带机房令牌；解除绑定或重新绑定其他设备会使原教师机令牌失效
+2. 教师机首次初始化管理员（用户名填写教师真实姓名）后，必须从数据中心拉取的学校、机房列表中选择并完成机房绑定：机房空闲时立即绑定成功并取得机房令牌，绑定后不可更改上报地址或重新绑定；若机房已被其他教师机绑定则拒绝，需数据中心管理员在「学校与机房」中解除该机房绑定后再试。教师退出登录或删除所有数据时会自动解除绑定。整个过程无需分发或填写任何上报码。
+   - 上报地址默认为 `https://tzpython.xuyue.cc/api/report`，绑定后界面只读不可修改
+   - 绑定后，该教师机的成绩上报、拉取试卷/名单与考后取答案都会自动携带机房令牌；管理员解除绑定、教师退出登录或删除所有数据会使原教师机令牌失效
    - 考后取答案（`/api/papers/{id}/answers`）使用同一机房令牌；且管理员需在「试卷库」打开该试卷的「答案发布」开关，未发布时接口返回 403
 3. 教师机在「数据中心上报」页手动点击“立即上报”，每次 POST 一批 JSON；教师机会核对中心回执的批次号、收件数和重复记录数，再确认同步。后台没有定时自动上报任务。
 4. 试卷共享：中心管理台「试卷库」可上传 `.json` / `.zip` 试卷文件，是否对教师机开放由每份试卷的「允许拉取」开关控制，是否允许考后取答案由「答案发布」开关控制；教师机在「试卷与考试 → 从数据中心拉取」中拉取列表并一键下载导入本机（无需手动拷贝文件）；数据中心修改试卷后，教师机拉取新版供新场次使用，原场次仍按原卷判分。
@@ -97,7 +97,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 ```
 POST /api/report            （兼容 POST /api/v1/report）
 Content-Type: application/json
-Authorization: Bearer <token>                       （必须；机房绑定确认后由教师机自动携带）
+Authorization: Bearer <token>                       （必须；机房绑定后由教师机自动携带）
 X-Room-Id: <room_id>
 X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 ```
@@ -105,11 +105,10 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 鉴权规则：
 
 - 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体里的学校/机房字段不覆盖令牌绑定信息；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
-- 机房绑定接口（公开，供教师机自动申请绑定）：
-  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?, previous_room_id?, previous_token?, previous_claim_id?, previous_poll_token?}`，机房需已在中心登记且启用；`remark` 为申请人/备注，展示在待裁决列表中；机房未被绑定时自动通过（返回 `status:"approved"` 并轮换令牌），已绑定其他教师机时返回 `{claim_id, poll_token, status:"pending"}` 待管理员裁决；换绑时携带旧绑定凭据，新绑定生效（自动或裁决通过）后自动释放旧机房绑定。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
-  - `POST /api/rooms/bind/status`：`{claim_id, poll_token}`，返回 `{status, school, room_name, room_id, token?}`；仅管理员确认（`approved`）后返回机房令牌。
-  - `POST /api/rooms/unbind`：`{room_id, token}`（已生效绑定）或 `{claim_id, poll_token}`（待裁决申请），教师机退出登录、删除所有数据或切换数据中心时凭当前凭据自动解除绑定；验证通过后轮换令牌并作废绑定记录。
-  - 管理端（需管理员会话）：`GET /api/admin/room-bindings`、`POST /api/admin/room-bindings/{id}/approve`（确认并轮换机房令牌）、`POST /api/admin/room-bindings/approve-all`（一键通过全部待确认申请）、`POST /api/admin/room-bindings/{id}/reject`、`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
+- 机房绑定接口（公开，供教师机一次性绑定）：
+  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人（教师机管理员姓名）。机房空闲时直接绑定：轮换令牌并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被绑定时返回 409 拒绝（提示当前绑定人，需管理员先解除绑定）。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
+  - `POST /api/rooms/unbind`：`{room_id, token}`，教师机退出登录或删除所有数据时凭当前机房令牌解除绑定；验证通过后轮换令牌并作废绑定记录。
+  - 管理端（需管理员会话）：`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
 
 请求体（与教师机 `ReportBatch` 一致）：
 
@@ -286,7 +285,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 - `report_batches`：上报批次日志（成功/拒绝）
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：机房档案与机房令牌
-- `room_bindings`：机房绑定申请与审批记录（待确认/已通过/已拒绝/已吊销）
+- `room_bindings`：机房绑定记录（已通过/已吊销，含绑定人姓名、机器名与来源 IP）
 - `papers` / `paper_images`：试卷库（试卷原始文件内容存于 `content` BLOB，`public` 控制是否允许教师机拉取）与题干图片
 - `rosters` / `roster_entries`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；学生名单旧数据 `school` 为空显示为“未归属学校”；教师名单为全局共享，`school` 为空显示为“全部学校”）与解析后的可编辑条目
 - `admins` / `sessions`：管理员与会话

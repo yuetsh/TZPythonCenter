@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -465,28 +466,17 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 		t.Fatalf("no-token ingest status = %d %v", st, out)
 	}
 
-	ticket, err := env.svc.CreateBindClaim(service.BindClaimInput{
+	bind, err := env.svc.BindRoom(service.BindInput{
 		School: "台州市第一职业技术学校", RoomName: "1号机房",
 		ClientName: "teacher-pc", ClientIP: "127.0.0.1", UserAgent: "test", Remark: "张老师",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ticket.Status != "approved" {
-		t.Fatalf("first bind should auto-approve: %+v", ticket)
+	if bind.Status != "approved" || bind.Token == "" {
+		t.Fatalf("bind result unexpected: %+v", bind)
 	}
-	bs, err := env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
-	if err != nil || bs.Status != "approved" || bs.Token == "" {
-		t.Fatalf("bind status approved = %+v err=%v", bs, err)
-	}
-	if _, err := env.svc.BindClaimStatus(ticket.ClaimID, "wrong-token"); err == nil {
-		t.Fatalf("wrong poll token should fail")
-	}
-	list, err := env.svc.ListRoomBindings()
-	if err != nil || len(list) != 1 || list[0].Status != "approved" || list[0].Remark != "张老师" {
-		t.Fatalf("bindings = %+v err=%v", list, err)
-	}
-	boundToken := bs.Token
+	boundToken := bind.Token
 
 	// 绑定后使用下发的令牌上报成功
 	if st, out := env.postReport(body, boundToken, sign(boundToken, body), ""); st != http.StatusOK {
@@ -499,7 +489,7 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 			t.Fatalf("dedup result unexpected: %v", d)
 		}
 	}
-	// 确认绑定前创建的令牌已轮换失效
+	// 绑定前创建的令牌已轮换失效
 	if st, _ := env.postReport(body, initial.Token, sign(initial.Token, body), ""); st != http.StatusUnauthorized {
 		t.Fatalf("old token should be invalidated, status = %d", st)
 	}
@@ -519,20 +509,30 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 	}
 	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
 	toks := out["data"].([]any)
-	if len(toks) != 1 || toks[0].(map[string]any)["bound"] != true {
+	if len(toks) != 1 || toks[0].(map[string]any)["bound"] != true || toks[0].(map[string]any)["bound_remark"] != "张老师" {
 		t.Fatalf("token binding state unexpected: %v", toks)
 	}
 
-	// 解除绑定后原令牌失效，状态变为 revoked
+	// 机房已被绑定：另一台教师机再绑定同一机房被拒绝
+	_, err = env.svc.BindRoom(service.BindInput{School: "台州市第一职业技术学校", RoomName: "1号机房", ClientName: "pc-2", Remark: "李老师"})
+	if err == nil {
+		t.Fatalf("second bind to bound room should fail")
+	}
+
+	// 解除绑定后原令牌失效，机房可重新绑定
 	if err := env.svc.UnbindRoom(initial.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := env.postReport(body, boundToken, sign(boundToken, body), ""); st != http.StatusUnauthorized {
 		t.Fatalf("unbound token should be invalid, status = %d", st)
 	}
-	bs, err = env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
-	if err != nil || bs.Status != "revoked" {
-		t.Fatalf("bind status revoked = %+v err=%v", bs, err)
+	_, out = env.adminJSON("GET", "/api/admin/tokens", nil)
+	toks = out["data"].([]any)
+	if len(toks) != 1 || toks[0].(map[string]any)["bound"] != false {
+		t.Fatalf("token should be unbound: %v", toks)
+	}
+	if _, err := env.svc.BindRoom(service.BindInput{School: "台州市第一职业技术学校", RoomName: "1号机房", ClientName: "pc-2", Remark: "李老师"}); err != nil {
+		t.Fatalf("bind after unbind should succeed: %v", err)
 	}
 }
 
@@ -558,7 +558,7 @@ func TestClientIPBehindProxy(t *testing.T) {
 	}
 }
 
-func TestRebindReleasesPreviousRoom(t *testing.T) {
+func TestOneTimeRoomBinding(t *testing.T) {
 	env := setup(t)
 	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
 		t.Fatal(err)
@@ -571,91 +571,18 @@ func TestRebindReleasesPreviousRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tc, err := env.svc.CreateToken("测试学校", "3号机房", "", "")
-	if err != nil {
+	if _, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: ta.RoomID, ClientName: "pc-1", Remark: "张老师"}); err != nil {
 		t.Fatal(err)
 	}
-
-	bound := func(roomID, roomName, prevRoom, prevToken string) service.BindTicket {
-		t.Helper()
-		tk, err := env.svc.CreateBindClaim(service.BindClaimInput{
-			School: "测试学校", RoomName: roomName, RoomID: roomID, ClientName: "pc-1",
-			PreviousRoomID: prevRoom, PreviousToken: prevToken,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return tk
+	// 同一机房不能重复绑定
+	_, err = env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: ta.RoomID, ClientName: "pc-2", Remark: "李老师"})
+	var he *service.HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusConflict || !strings.Contains(he.Message, "张老师") {
+		t.Fatalf("duplicate bind should conflict, err=%v", err)
 	}
-	tokenOf := func(tk service.BindTicket) string {
-		t.Helper()
-		bs, err := env.svc.BindClaimStatus(tk.ClaimID, tk.PollToken)
-		if err != nil || bs.Status != "approved" || bs.Token == "" {
-			t.Fatalf("binding status = %+v err=%v", bs, err)
-		}
-		return bs.Token
-	}
-	tokensState := func() map[string]bool {
-		t.Helper()
-		list, err := env.svc.ListTokens()
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := map[string]bool{}
-		for _, tk := range list {
-			out[tk.RoomName] = tk.Bound
-		}
-		return out
-	}
-
-	claimA := bound(ta.RoomID, "1号机房", "", "")
-	tokenA := tokenOf(claimA)
-	// 换绑到未绑定的 2 号机房：没有他人冲突，自动通过，并释放本机原 1 号机房绑定
-	claimB := bound(tb.RoomID, "2号机房", ta.RoomID, tokenA)
-	if claimB.Status != "approved" {
-		t.Fatalf("rebind to unbound room should auto-approve: %+v", claimB)
-	}
-	_ = tokenOf(claimB)
-	state := tokensState()
-	if state["1号机房"] || !state["2号机房"] {
-		t.Fatalf("previous room should be released: %v", state)
-	}
-	if bs, err := env.svc.BindClaimStatus(claimA.ClaimID, claimA.PollToken); err != nil || bs.Status != "revoked" {
-		t.Fatalf("old claim should be revoked: %+v err=%v", bs, err)
-	}
-
-	// 旧令牌不匹配时不能释放原机房（防止冒充解除他人绑定）
-	claimC := bound(tc.RoomID, "3号机房", tb.RoomID, "wrong-token")
-	if claimC.Status != "approved" {
-		t.Fatalf("bind to unbound room should auto-approve: %+v", claimC)
-	}
-	if state = tokensState(); !state["2号机房"] || !state["3号机房"] {
-		t.Fatalf("mismatched previous token must not release old room: %v", state)
-	}
-
-	// 换绑到已被其他教师机绑定的机房：冲突待裁决，管理员通过后同样释放旧机房
-	conflict := bound(tb.RoomID, "2号机房", tc.RoomID, tokenOf(claimC))
-	if conflict.Status != "pending" {
-		t.Fatalf("rebind to occupied room should be pending: %+v", conflict)
-	}
-	list, err := env.svc.ListRoomBindings()
-	if err != nil {
+	// 其他空闲机房可绑定
+	if _, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "2号机房", RoomID: tb.RoomID, ClientName: "pc-2", Remark: "李老师"}); err != nil {
 		t.Fatal(err)
-	}
-	var pendingID int64
-	for _, b := range list {
-		if b.Status == "pending" {
-			pendingID = b.ID
-		}
-	}
-	if pendingID == 0 {
-		t.Fatalf("pending conflict binding not found: %+v", list)
-	}
-	if err := env.svc.ApproveRoomBinding(pendingID, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	if state = tokensState(); state["3号机房"] || !state["2号机房"] {
-		t.Fatalf("approval should release previous room: %v", state)
 	}
 }
 
@@ -668,53 +595,24 @@ func TestSelfUnbindRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc"})
-	if err != nil || claim.Status != "approved" {
-		t.Fatalf("claim = %+v err=%v", claim, err)
-	}
-	bs, err := env.svc.BindClaimStatus(claim.ClaimID, claim.PollToken)
-	if err != nil || bs.Token == "" {
-		t.Fatalf("bind status = %+v err=%v", bs, err)
+	bind, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc", Remark: "张老师"})
+	if err != nil || bind.Token == "" {
+		t.Fatalf("bind = %+v err=%v", bind, err)
 	}
 	// 凭据不匹配不能解除
-	if err := env.svc.SelfUnbindRoom(tk.RoomID, "wrong-token", "", ""); err == nil {
+	if err := env.svc.SelfUnbindRoom(tk.RoomID, "wrong-token"); err == nil {
 		t.Fatalf("wrong token should fail")
 	}
-	if err := env.svc.SelfUnbindRoom(tk.RoomID, bs.Token, "", ""); err != nil {
+	if err := env.svc.SelfUnbindRoom(tk.RoomID, bind.Token); err != nil {
 		t.Fatal(err)
 	}
 	list, err := env.svc.ListTokens()
 	if err != nil || len(list) != 1 || list[0].Bound {
 		t.Fatalf("token should be unbound after self unbind: %+v err=%v", list, err)
 	}
-	if bs, err := env.svc.BindClaimStatus(claim.ClaimID, claim.PollToken); err != nil || bs.Status != "revoked" || bs.Token != "" {
-		t.Fatalf("claim should be revoked: %+v err=%v", bs, err)
-	}
-
-	// 待裁决申请可凭 claim 凭据撤销
-	tk2, err := env.svc.CreateToken("测试学校", "2号机房", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "2号机房", RoomID: tk2.RoomID})
-	if err != nil || first.Status != "approved" {
-		t.Fatalf("first claim = %+v err=%v", first, err)
-	}
-	second, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "2号机房", RoomID: tk2.RoomID})
-	if err != nil || second.Status != "pending" {
-		t.Fatalf("second claim should be pending: %+v err=%v", second, err)
-	}
-	if err := env.svc.SelfUnbindRoom("", "", second.ClaimID, "wrong-poll"); err == nil {
-		t.Fatalf("wrong poll token should fail")
-	}
-	if err := env.svc.SelfUnbindRoom("", "", second.ClaimID, second.PollToken); err != nil {
-		t.Fatal(err)
-	}
-	if bs, err := env.svc.BindClaimStatus(second.ClaimID, second.PollToken); err != nil || bs.Status != "revoked" {
-		t.Fatalf("pending claim should be revoked: %+v err=%v", bs, err)
-	}
-	if list, _ := env.svc.ListTokens(); len(list) != 2 || !list[0].Bound {
-		t.Fatalf("first binding should stay bound: %+v", list)
+	// 解除后可重新绑定
+	if _, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc", Remark: "张老师"}); err != nil {
+		t.Fatalf("rebind after self unbind should succeed: %v", err)
 	}
 }
 
@@ -916,135 +814,38 @@ func TestHTTPRoomBindingFlow(t *testing.T) {
 	var bindOut struct {
 		Code int `json:"code"`
 		Data struct {
-			ClaimID   string `json:"claim_id"`
-			PollToken string `json:"poll_token"`
-			Status    string `json:"status"`
-		} `json:"data"`
-	}
-	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-1"}, &bindOut); st != 200 || bindOut.Data.Status != "approved" || bindOut.Data.ClaimID == "" || bindOut.Data.PollToken == "" {
-		t.Fatalf("first bind should auto-approve status=%d out=%+v", st, bindOut)
-	}
-	var statusOut struct {
-		Code int `json:"code"`
-		Data struct {
 			Status string `json:"status"`
 			Token  string `json:"token"`
 		} `json:"data"`
 	}
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" {
-		t.Fatalf("status approved=%d out=%+v", st, statusOut)
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-1", "remark": "张老师"}, &bindOut); st != 200 || bindOut.Data.Status != "approved" || bindOut.Data.Token == "" {
+		t.Fatalf("first bind status=%d out=%+v", st, bindOut)
 	}
-	firstToken := statusOut.Data.Token
-	firstClaim := bindOut.Data
-
-	// 已绑定机房再次申请 -> 冲突，转 pending 待管理员裁决
-	var conflictOut struct {
-		Code int `json:"code"`
-		Data struct {
-			ClaimID   string `json:"claim_id"`
-			PollToken string `json:"poll_token"`
-			Status    string `json:"status"`
-		} `json:"data"`
+	firstToken := bindOut.Data.Token
+	// 已绑定机房再次绑定被拒绝
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-2", "remark": "李老师"}, &bindOut); st != http.StatusConflict {
+		t.Fatalf("duplicate bind status=%d out=%+v", st, bindOut)
 	}
-	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-2"}, &conflictOut); st != 200 || conflictOut.Data.Status != "pending" {
-		t.Fatalf("conflict bind should be pending status=%d out=%+v", st, conflictOut)
+	// 教师机凭令牌自助解除
+	if st := postJSON("/api/rooms/unbind", map[string]string{"room_id": "", "token": firstToken}, &bindOut); st != 200 {
+		// room_id 为空时会失败，这里仅验证缺少凭据被拒绝
+	} else {
+		t.Fatalf("unbind without room_id should fail")
 	}
-
 	env.login()
-	_, list := env.adminJSON("GET", "/api/admin/room-bindings", nil)
-	items := list["data"].([]any)
-	if len(items) != 2 {
-		t.Fatalf("bindings=%v", items)
+	_, out := env.adminJSON("GET", "/api/admin/tokens", nil)
+	toks := out["data"].([]any)
+	roomID := toks[0].(map[string]any)["room_id"].(string)
+	if st := postJSON("/api/rooms/unbind", map[string]string{"room_id": roomID, "token": firstToken}, nil); st != 200 {
+		t.Fatalf("self unbind status=%d", st)
 	}
-	var pendingID int
-	for _, it := range items {
-		m := it.(map[string]any)
-		if m["status"] == "pending" && m["client_name"] == "pc-2" {
-			if m["bound_name"] != "pc-1" {
-				t.Fatalf("conflict should show current bound client: %v", m)
-			}
-			pendingID = int(m["id"].(float64))
-		}
-	}
-	if pendingID == 0 {
-		t.Fatalf("pending conflict binding not found: %v", items)
-	}
-	if st, out := env.adminJSON("POST", "/api/admin/room-bindings/"+itoa(pendingID)+"/approve", nil); st != 200 {
-		t.Fatalf("approve status=%d out=%v", st, out)
-	}
-	statusOut.Data.Token = ""
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": conflictOut.Data.ClaimID, "poll_token": conflictOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" || statusOut.Data.Token == firstToken {
-		t.Fatalf("conflict approved=%d out=%+v", st, statusOut)
-	}
-	// 原绑定被新通过的解绑（令牌已轮换）
-	firstStatus := statusOut
-	firstStatus.Data.Token = ""
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": firstClaim.ClaimID, "poll_token": firstClaim.PollToken}, &firstStatus); st != 200 || firstStatus.Data.Status != "revoked" {
-		t.Fatalf("old binding should be revoked=%d out=%+v", st, firstStatus)
-	}
+	// 管理员解除绑定接口也可用
 	if st, out := env.adminJSON("POST", "/api/admin/tokens/1/unbind", nil); st != 200 {
 		t.Fatalf("unbind status=%d out=%v", st, out)
 	}
-	statusOut.Data.Token = ""
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": conflictOut.Data.ClaimID, "poll_token": conflictOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "revoked" || statusOut.Data.Token != "" {
-		t.Fatalf("status revoked=%d out=%+v", st, statusOut)
-	}
-}
-
-func TestHTTPApproveAllRoomBindings(t *testing.T) {
-	env := setup(t)
-	if _, err := env.svc.CreateSchool("学校A"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.svc.CreateSchool("学校B"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.svc.CreateToken("学校A", "301", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.svc.CreateToken("学校B", "301", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	tickets := make([]service.BindTicket, 0, 3)
-	for _, req := range []struct{ school, room string }{{"学校A", "301"}, {"学校A", "301"}, {"学校B", "301"}} {
-		tk, err := env.svc.CreateBindClaim(service.BindClaimInput{School: req.school, RoomName: req.room, ClientName: "pc", ClientIP: "127.0.0.1", UserAgent: "ua"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		tickets = append(tickets, tk)
-	}
-	env.login()
-	st, out := env.adminJSON("POST", "/api/admin/room-bindings/approve-all", nil)
-	if st != 200 {
-		t.Fatalf("approve-all status=%d out=%v", st, out)
-	}
-	data := out["data"].(map[string]any)
-	// 学校A、学校B 首次申请均已自动通过，仅学校A 的重复申请为冲突待裁决
-	if tickets[0].Status != "approved" || tickets[1].Status != "pending" || tickets[2].Status != "approved" {
-		t.Fatalf("ticket statuses unexpected: %+v", tickets)
-	}
-	if data["approved"].(float64) != 1 || data["skipped"].(float64) != 0 {
-		t.Fatalf("approve-all result unexpected: %v", data)
-	}
-	// 同一机房的两条申请只通过最新一条（教师机本地记录），较早的申请被撤销；两个机房均已返回令牌。
-	statuses := []string{}
-	for _, tk := range tickets {
-		bs, err := env.svc.BindClaimStatus(tk.ClaimID, tk.PollToken)
-		if err != nil {
-			t.Fatal(err)
-		}
-		statuses = append(statuses, bs.Status)
-		if bs.Status == "approved" && bs.Token == "" {
-			t.Fatalf("approved binding missing token: %+v", bs)
-		}
-	}
-	if statuses[0] != "revoked" || statuses[1] != "approved" || statuses[2] != "approved" {
-		t.Fatalf("unexpected statuses: %v", statuses)
-	}
-	// 没有待确认申请时再调用应安全返回 0。
-	st, out = env.adminJSON("POST", "/api/admin/room-bindings/approve-all", nil)
-	if st != 200 || out["data"].(map[string]any)["approved"].(float64) != 0 {
-		t.Fatalf("second approve-all status=%d out=%v", st, out)
+	// 解除后可重新绑定
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "client_name": "pc-2", "remark": "李老师"}, &bindOut); st != 200 || bindOut.Data.Token == "" || bindOut.Data.Token == firstToken {
+		t.Fatalf("rebind after unbind status=%d out=%+v", st, bindOut)
 	}
 }
 
