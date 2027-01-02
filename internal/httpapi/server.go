@@ -75,7 +75,6 @@ func (s *Server) routes() {
 	r.Get("/api/papers/{id}/download", s.publicPaperDownload)
 	r.Get("/api/papers/{id}/answers", s.publicPaperAnswers)
 	r.Get("/api/rosters", s.publicRosters)
-	r.Post("/api/rosters/login-codes", s.rosterLoginCodes)
 	r.Get("/api/rosters/{id}/download", s.publicRosterDownload)
 	r.Post("/api/rooms/bind", s.publicBindRoom)
 	r.Post("/api/rooms/bind/status", s.publicBindStatus)
