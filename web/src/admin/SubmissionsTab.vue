@@ -10,8 +10,7 @@
         <n-input v-model:value="filter.q" placeholder="准考证号 / 姓名 / 班级" style="width: 200px" clearable @keyup.enter="onSearchEnter" />
         <n-button @click="reset">重置</n-button>
         <span class="grow"></span>
-        <n-button @click="downloadExport('csv')">导出 CSV</n-button>
-        <n-button @click="downloadExport('json')">导出 JSON</n-button>
+        <n-button @click="downloadExport()">导出成绩 CSV</n-button>
       </div>
 
       <div v-if="loading" class="empty">加载中…</div>
@@ -252,7 +251,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
-import { scoreText } from '../shared/csv'
+import { scoreText } from '../shared/score'
 import { highlightPython } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 
@@ -898,13 +897,13 @@ function changePage(delta: number) {
   fetchList()
 }
 
-function downloadExport(kind: 'csv' | 'json') {
+function downloadExport() {
   const params = new URLSearchParams()
   if (filter.school) params.set('school', filter.school)
   if (filter.roomId) params.set('room_id', filter.roomId)
   if (filter.sessionId) params.set('session_id', filter.sessionId)
   if (filter.q) params.set('q', filter.q.trim())
-  const url = `/api/admin/export/submissions.${kind}?` + params.toString()
+  const url = `/api/admin/export/submissions.csv?` + params.toString()
   const a = document.createElement('a')
   a.href = url
   a.download = ''

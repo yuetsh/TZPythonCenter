@@ -88,7 +88,6 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 	if err != nil {
 		return School{}, err
 	}
-	affectedRosters := []string{}
 	if newName != oldName {
 		var bound int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM room_bindings rb
@@ -124,23 +123,9 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 		if _, err := tx.Exec(`UPDATE rosters SET school=? WHERE school=?`, newName, oldName); err != nil {
 			return School{}, err
 		}
-		erse, qerr := tx.Query(`SELECT DISTINCT roster_id FROM roster_entries WHERE school=?`, oldName)
-		if qerr != nil {
-			return School{}, qerr
-		}
-		for erse.Next() {
-			var rid string
-			if err := erse.Scan(&rid); err != nil {
-				erse.Close()
-				return School{}, err
-			}
-			affectedRosters = append(affectedRosters, rid)
-		}
-		if err := erse.Err(); err != nil {
-			erse.Close()
+		if _, err := tx.Exec(`UPDATE rosters SET updated_at=? WHERE id IN (SELECT roster_id FROM roster_entries WHERE school=?)`, nowStr(), oldName); err != nil {
 			return School{}, err
 		}
-		erse.Close()
 		if _, err := tx.Exec(`UPDATE roster_entries SET school=? WHERE school=?`, newName, oldName); err != nil {
 			return School{}, err
 		}
@@ -151,11 +136,6 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return School{}, err
-	}
-	for _, rid := range affectedRosters {
-		if err := s.rebuildRosterContent(rid); err != nil {
-			return School{}, err
-		}
 	}
 	return School{Name: newName, RoomCount: roomCount, CreatedAt: createdAt}, nil
 }

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -58,17 +57,24 @@ func (e *testEnv) createSchool(name string) {
 }
 
 type rosterListResp struct {
-	Code int `json:"code"`
 	Data struct {
-		Rosters []struct {
-			ID       string `json:"id"`
-			School   string `json:"school"`
-			Kind     string `json:"kind"`
-			Title    string `json:"title"`
-			Filename string `json:"filename"`
-			Size     int64  `json:"size"`
-		} `json:"rosters"`
+		Students []struct{ School, Name string } `json:"students"`
+		Teachers []struct{ School, Name string } `json:"teachers"`
 	} `json:"data"`
+}
+
+func (e *testEnv) downloadRoster(id string) (*http.Response, []byte) {
+	e.t.Helper()
+	resp, err := e.client.Get(e.srv.URL + "/api/admin/rosters/" + id + "/download")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return resp, b
 }
 
 func (e *testEnv) tokenForSchool(school string) string {
@@ -113,7 +119,7 @@ func (e *testEnv) getWithToken(url, token string) (*http.Response, []byte) {
 
 func (e *testEnv) getPublicRosters(query, token string) (int, rosterListResp) {
 	e.t.Helper()
-	resp, body := e.getWithToken(e.srv.URL+"/api/rosters"+query, token)
+	resp, body := e.getWithToken(e.srv.URL+"/api/roster-entries"+query, token)
 	var out rosterListResp
 	_ = json.Unmarshal(body, &out)
 	return resp.StatusCode, out
@@ -126,7 +132,7 @@ func TestRosterLibrary(t *testing.T) {
 	env.createSchool("临海职校")
 
 	csvData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机2班\n")
-	jsonData := []byte(`[{"exam_no":"S003","name":"王五"}]`)
+	otherData := []byte("准考证号,姓名\nS003,王五\n")
 	teacherData := []byte("学校,班级,姓名,准考证号\n椒江二职,教师,王老师,T001\n")
 
 	// 必须选择已存在的学校
@@ -149,9 +155,9 @@ func TestRosterLibrary(t *testing.T) {
 	}
 
 	// 另一所学校的学生名单
-	st, out = env.uploadRoster("临海职校", "student", "转学名单.json", jsonData)
+	st, out = env.uploadRoster("临海职校", "student", "转学名单.csv", otherData)
 	if st != http.StatusOK {
-		t.Fatalf("upload json status=%d out=%v", st, out)
+		t.Fatalf("upload csv status=%d out=%v", st, out)
 	}
 	otherRoster, _ := out["data"].(map[string]any)
 	otherID, _ := otherRoster["id"].(string)
@@ -187,48 +193,19 @@ func TestRosterLibrary(t *testing.T) {
 	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("椒江二职"), ""); st != http.StatusUnauthorized {
 		t.Fatalf("public list without token status=%d, want 401", st)
 	}
-	// 不传 school 时使用令牌绑定学校
 	st, listOut := env.getPublicRosters("", tokenA)
-	if st != 200 || len(listOut.Data.Rosters) != 2 {
-		t.Fatalf("public list with token unexpected: status=%d out=%+v", st, listOut)
+	if st != 200 || len(listOut.Data.Students) != 2 || len(listOut.Data.Teachers) != 1 || listOut.Data.Teachers[0].Name != "王老师" {
+		t.Fatalf("school A: %d %+v", st, listOut)
 	}
-	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("椒江二职"), tokenA)
-	if st != 200 || listOut.Code != 0 || len(listOut.Data.Rosters) != 2 {
-		t.Fatalf("public rosters unexpected: status=%d out=%+v", st, listOut)
+	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("临海职校"), tokenB)
+	if st != 200 || len(listOut.Data.Students) != 1 || listOut.Data.Students[0].Name != "王五" || len(listOut.Data.Teachers) != 0 {
+		t.Fatalf("school B: %d %+v", st, listOut)
 	}
-	found := false
-	for _, r := range listOut.Data.Rosters {
-		if r.Kind == "student" && r.School != "椒江二职" {
-			t.Fatalf("unexpected student roster from another school: %+v", r)
-		}
-		if r.Kind == "teacher" && r.School != "" {
-			t.Fatalf("teacher roster should be global: %+v", r)
-		}
-		if r.ID == rosterID && r.Kind == "student" && r.Title == "全校学生名单" && r.Size == int64(len(csvData)) {
-			found = true
-		}
+	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("临海职校"), tokenA); st != http.StatusForbidden {
+		t.Fatalf("cross-school: %d", st)
 	}
-	if !found {
-		t.Fatalf("uploaded roster not in public list: %+v", listOut.Data.Rosters)
-	}
-
-	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("椒江二职")+"&kind=teacher", tokenA)
-	if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != teacherID {
-		t.Fatalf("teacher rosters unexpected: status=%d out=%+v", st, listOut)
-	}
-	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("椒江二职")+"&kind=bad", tokenA); st != http.StatusBadRequest {
-		t.Fatalf("invalid kind list status=%d, want 400", st)
-	}
-	// 其他学校只能拉取自己学校的名单
-	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("临海职校")+"&kind=student", tokenB)
-	if st != 200 || len(listOut.Data.Rosters) != 1 || listOut.Data.Rosters[0].ID != otherID {
-		t.Fatalf("other school rosters unexpected: status=%d out=%+v", st, listOut)
-	}
-	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("临海职校")+"&kind=student", tokenA); st != http.StatusForbidden {
-		t.Fatalf("cross-school roster access status=%d, want 403", st)
-	}
-	if st, _ := env.getPublicRosters("?school="+url.QueryEscape("不存在的学校")+"&kind=student", tokenA); st != http.StatusForbidden {
-		t.Fatalf("unknown school rosters status=%d, want 403", st)
+	if st, _ := env.uploadRoster("椒江二职", "", "名单.xlsx", csvData); st != http.StatusBadRequest {
+		t.Fatalf("unexpected format: %d", st)
 	}
 
 	// 管理端列表（全部，含学校字段）
@@ -241,22 +218,9 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("admin filtered rosters unexpected: %v", out["data"])
 	}
 
-	// 名单下载同样需要令牌且仅限本校
-	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", ""); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("download without token status=%d, want 401", resp.StatusCode)
-	}
-	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenB); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("cross-school download status=%d, want 403", resp.StatusCode)
-	}
-	resp, got := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenA)
-	if resp.StatusCode != 200 || !bytes.Equal(got, csvData) {
-		t.Fatalf("download status=%d body=%q", resp.StatusCode, got)
-	}
-	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
-		t.Fatalf("missing attachment header: %q", resp.Header.Get("Content-Disposition"))
-	}
-	if resp, _ := env.getWithToken(env.srv.URL+"/api/rosters/"+teacherID+"/download", tokenB); resp.StatusCode != 200 {
-		t.Fatalf("global teacher roster download status=%d, want 200", resp.StatusCode)
+	resp, got := env.downloadRoster(rosterID)
+	if resp.StatusCode != 200 || !bytes.HasPrefix(got, []byte("\ufeff")) || !strings.Contains(string(got), "S001") || !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("download: %d %q", resp.StatusCode, got)
 	}
 
 	// 解除已批准绑定后才能改名；改名后重新建立绑定继续验证名单
@@ -268,13 +232,8 @@ func TestRosterLibrary(t *testing.T) {
 	}
 	tokenA = env.tokenForSchool("新学校")
 	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("新学校"), tokenA)
-	if st != 200 || len(listOut.Data.Rosters) != 2 {
-		t.Fatalf("rosters after rename unexpected: status=%d out=%+v", st, listOut)
-	}
-	for _, r := range listOut.Data.Rosters {
-		if r.Kind == "student" && r.School != "新学校" {
-			t.Fatalf("roster school not renamed: %+v", r)
-		}
+	if st != 200 || len(listOut.Data.Students) != 2 || len(listOut.Data.Teachers) != 1 || listOut.Data.Students[0].School != "新学校" || listOut.Data.Teachers[0].School != "新学校" {
+		t.Fatalf("rename: %d %+v", st, listOut)
 	}
 
 	// 学校下还有名单时不能删除
@@ -286,7 +245,7 @@ func TestRosterLibrary(t *testing.T) {
 	if st, out := env.adminJSON("DELETE", "/api/admin/rosters/"+rosterID, nil); st != http.StatusOK {
 		t.Fatalf("delete status=%d out=%v", st, out)
 	}
-	resp, _ = env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", tokenA)
+	resp, _ = env.downloadRoster(rosterID)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("download after delete status=%d, want 404", resp.StatusCode)
 	}
@@ -355,23 +314,16 @@ func TestTeacherRosterGlobal(t *testing.T) {
 	} else if r, _ := out["data"].(map[string]any); r["school"] != "" {
 		t.Fatalf("teacher roster should ignore school: %v", r)
 	}
-	// 每所学校拉取教师名单都能看到同一份全局名单
+	// 全局教师名单只向教师机返回本校条目。
 	for _, school := range []string{"椒江二职", "临海职校"} {
-		st, listOut := env.getPublicRosters("?school="+url.QueryEscape(school)+"&kind=teacher", env.tokenForSchool(school))
-		if st != 200 || len(listOut.Data.Rosters) != 2 {
-			t.Fatalf("public teacher rosters for %s unexpected: status=%d out=%+v", school, st, listOut)
+		st, out := env.getPublicRosters("", env.tokenForSchool(school))
+		if st != 200 || len(out.Data.Teachers) != 2 {
+			t.Fatalf("%s: %d %+v", school, st, out)
 		}
-		found := false
-		for _, r := range listOut.Data.Rosters {
-			if r.ID == id {
-				found = true
+		for _, e := range out.Data.Teachers {
+			if e.School != school {
+				t.Fatalf("unexpected teacher: %+v", e)
 			}
-			if r.School != "" {
-				t.Fatalf("teacher roster should have empty school: %+v", r)
-			}
-		}
-		if !found {
-			t.Fatalf("global teacher roster missing for %s: %+v", school, listOut.Data.Rosters)
 		}
 	}
 	// 教师名单不受学校删除限制
@@ -381,126 +333,10 @@ func TestTeacherRosterGlobal(t *testing.T) {
 	}
 }
 
-func buildTestXLSX(t *testing.T, rows [][]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	add := func(name, content string) {
-		w, err := zw.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte(content)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	index := map[string]int{}
-	var items []string
-	var sheetRows strings.Builder
-	for ri, row := range rows {
-		rowNum := strconv.Itoa(ri + 1)
-		sheetRows.WriteString(`<row r="` + rowNum + `">`)
-		for ci, val := range row {
-			idx, ok := index[val]
-			if !ok {
-				idx = len(items)
-				index[val] = idx
-				items = append(items, val)
-			}
-			ref := string(rune('A'+ci)) + rowNum
-			sheetRows.WriteString(`<c r="` + ref + `" t="s"><v>` + strconv.Itoa(idx) + `</v></c>`)
-		}
-		sheetRows.WriteString(`</row>`)
-	}
-	var shared strings.Builder
-	shared.WriteString(`<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-	for _, item := range items {
-		shared.WriteString(`<si><t>` + r.Replace(item) + `</t></si>`)
-	}
-	shared.WriteString(`</sst>`)
-	add("xl/sharedStrings.xml", shared.String())
-	add("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`)
-	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`)
-	add("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`+sheetRows.String()+`</sheetData></worksheet>`)
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
-func TestRosterXLSX(t *testing.T) {
-	env := setup(t)
-	env.login()
-	xlsxData := buildTestXLSX(t, [][]string{
-		{"学校", "班级", "姓名", "准考证号"},
-		{"椒江二职", "教师", "王老师", "T001"},
-		{"临海职校", "教师", "李老师", ""},
-	})
-	st, out := env.uploadRoster("", "teacher", "教师名单.xlsx", xlsxData)
-	if st != http.StatusOK {
-		t.Fatalf("upload xlsx status=%d out=%v", st, out)
-	}
-	roster, _ := out["data"].(map[string]any)
-	if roster["filename"] != "教师名单.xlsx" || roster["title"] != "教师名单" || roster["kind"] != "teacher" {
-		t.Fatalf("xlsx roster unexpected: %v", roster)
-	}
-	_, entriesOut := env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher", nil)
-	entries, _ := entriesOut["data"].([]any)
-	if len(entries) != 2 {
-		t.Fatalf("xlsx entries len=%d out=%v", len(entries), entriesOut)
-	}
-	names := map[string]string{}
-	for _, it := range entries {
-		e := it.(map[string]any)
-		names[e["name"].(string)] = e["school"].(string)
-	}
-	if names["王老师"] != "椒江二职" || names["李老师"] != "临海职校" {
-		t.Fatalf("xlsx entries parsed unexpected: %v", names)
-	}
-	if st, _ := env.uploadRoster("", "teacher", "损坏.xlsx", []byte("not a zip")); st != http.StatusBadRequest {
-		t.Fatalf("invalid xlsx status=%d, want 400", st)
-	}
-	// 数值单元格的准考证号按文本解析
-	numXLSX := buildTestXLSXNumbers(t)
-	if st, _ := env.uploadRoster("", "teacher", "数值考号.xlsx", numXLSX); st != http.StatusOK {
-		t.Fatalf("upload numeric xlsx status=%d", st)
-	}
-	_, entriesOut = env.adminJSON("GET", "/api/admin/roster-entries?kind=teacher&q="+url.QueryEscape("2026001"), nil)
-	entries, _ = entriesOut["data"].([]any)
-	if len(entries) != 1 || entries[0].(map[string]any)["exam_no"] != "2026001" {
-		t.Fatalf("numeric exam_no should be text: %v", entriesOut)
-	}
-}
-
-func buildTestXLSXNumbers(t *testing.T) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	add := func(name, content string) {
-		w, err := zw.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = w.Write([]byte(content))
-	}
-	add("xl/workbook.xml", `<?xml version="1.0"?><workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
-	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
-	add("xl/worksheets/sheet1.xml", `<?xml version="1.0"?><worksheet><sheetData>`+
-		`<row r="1"><c r="A1" t="inlineStr"><is><t>准考证号</t></is></c><c r="B1" t="inlineStr"><is><t>姓名</t></is></c><c r="C1" t="inlineStr"><is><t>学校</t></is></c></row>`+
-		`<row r="2"><c r="A2"><v>2026001</v></c><c r="B2" t="inlineStr"><is><t>张三</t></is></c><c r="C2" t="inlineStr"><is><t>椒江二职</t></is></c></row>`+
-		`</sheetData></worksheet>`)
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 func TestRosterEntryCRUD(t *testing.T) {
 	env := setup(t)
 	env.login()
 	env.createSchool("椒江二职")
-	token := env.tokenForSchool("椒江二职")
 
 	csvData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机2班\n")
 	st, out := env.uploadRoster("椒江二职", "", "全校学生名单.csv", csvData)
@@ -557,8 +393,19 @@ func TestRosterEntryCRUD(t *testing.T) {
 		t.Fatalf("updated entry unexpected: %v", updated)
 	}
 
-	// 名单文件内容已同步
-	_, body := env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", token)
+	// 在线编辑后，下一次拉取直接读取更新后的条目。
+	_, pulled := env.getPublicRosters("", env.tokenForSchool("椒江二职"))
+	found := false
+	for _, e := range pulled.Data.Students {
+		if e.Name == "张三丰" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("updated entry missing: %+v", pulled)
+	}
+
+	_, body := env.downloadRoster(rosterID)
 	text := string(body)
 	for _, want := range []string{"张三丰", "王五", "S003", "2号机房"} {
 		if !strings.Contains(text, want) {
@@ -571,7 +418,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("delete entry status=%d out=%v", st, out)
 	}
-	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+rosterID+"/download", token)
+	_, body = env.downloadRoster(rosterID)
 	if strings.Contains(string(body), "王五") {
 		t.Fatalf("deleted entry still in roster file: %s", body)
 	}
@@ -621,7 +468,7 @@ func TestRosterEntryCRUD(t *testing.T) {
 	}
 
 	// 教师名单文件同步更新
-	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+teacherRosterID+"/download", token)
+	_, body = env.downloadRoster(teacherRosterID)
 	if !strings.Contains(string(body), "孙老师改") || !strings.Contains(string(body), examNo) {
 		t.Fatalf("teacher roster file not synced: %s", body)
 	}
@@ -631,7 +478,6 @@ func TestRosterEntryBatchDelete(t *testing.T) {
 	env := setup(t)
 	env.login()
 	env.createSchool("椒江二职")
-	token := env.tokenForSchool("椒江二职")
 
 	studentData := []byte("准考证号,姓名,班级\nS001,张三,计算机1班\nS002,李四,计算机1班\nS003,王五,计算机2班\n")
 	st, out := env.uploadRoster("椒江二职", "student", "学生名单.csv", studentData)
@@ -700,15 +546,38 @@ func TestRosterEntryBatchDelete(t *testing.T) {
 		t.Fatalf("teacher entries after batch delete unexpected: %v", out["data"])
 	}
 
-	// 两份名单文件均同步重写
-	_, body := env.getWithToken(env.srv.URL+"/api/rosters/"+studentRosterID+"/download", token)
+	// 两份下载均反映批量删除结果
+	_, body := env.downloadRoster(studentRosterID)
 	text := string(body)
 	if strings.Contains(text, "张三") || strings.Contains(text, "王五") || !strings.Contains(text, "李四") {
 		t.Fatalf("student roster file not synced after batch delete: %s", text)
 	}
-	_, body = env.getWithToken(env.srv.URL+"/api/rosters/"+teacherRosterID+"/download", token)
+	_, body = env.downloadRoster(teacherRosterID)
 	text = string(body)
 	if strings.Contains(text, "钱老师") || !strings.Contains(text, "孙老师") {
 		t.Fatalf("teacher roster file not synced after batch delete: %s", text)
+	}
+}
+
+func TestCSVSchoolEntriesAndDownload(t *testing.T) {
+	env := setup(t)
+	env.login()
+	env.createSchool("测试学校")
+	data := []byte("\ufeff姓名,准考证号,班级\r\n\"=测试,同学\",00123,一班\r\n")
+	st, out := env.uploadRoster("测试学校", "student", "学生.CSV", data)
+	if st != 200 {
+		t.Fatalf("upload: %d %v", st, out)
+	}
+	r := out["data"].(map[string]any)
+	if r["entry_count"] != float64(1) {
+		t.Fatalf("count: %v", r)
+	}
+	resp, body := env.downloadRoster(r["id"].(string))
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "\"'=测试,同学\",00123") {
+		t.Fatalf("download: %q", body)
+	}
+	resp, body = env.getWithToken(env.srv.URL+"/api/roster-entries", env.tokenForSchool("测试学校"))
+	if resp.StatusCode != 200 || !bytes.Contains(body, []byte(`"name":"=测试,同学"`)) || !bytes.Contains(body, []byte(`"exam_no":"00123"`)) {
+		t.Fatalf("entries: %s", body)
 	}
 }

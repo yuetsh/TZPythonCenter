@@ -14,10 +14,10 @@
           style="width: 280px; max-width: 100%"
         />
         <n-button type="primary" :loading="uploading" :disabled="uploading || (!isTeacher && (schools.length === 0 || !uploadSchool))" @click="triggerUpload">
-          {{ uploading ? '上传中…' : '上传名单' }}
+          {{ uploading ? '上传中…' : '上传 CSV 名单' }}
         </n-button>
         <span class="muted">{{ uploadHint }}</span>
-        <input ref="fileInput" type="file" accept=".csv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display: none" @change="onFileChange" />
+        <input ref="fileInput" type="file" accept=".csv,text/csv" style="display: none" @change="onFileChange" />
       </div>
       <div v-if="!isTeacher && schools.length === 0" class="form-hint" style="margin-top: 10px">
         尚未添加学校，请先到「学校与机房」添加学校后再上传名单。
@@ -143,7 +143,7 @@
       <div v-else class="table-wrap">
         <table>
           <thead>
-            <tr><th style="width: 56px">序号</th><th>学校</th><th>名称</th><th>文件名</th><th class="nowrap">大小</th><th class="nowrap">更新时间</th><th>操作</th></tr>
+            <tr><th style="width: 56px">序号</th><th>学校</th><th>名称</th><th>文件名</th><th class="nowrap">人数</th><th class="nowrap">更新时间</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="(r, idx) in list" :key="r.id">
@@ -151,7 +151,7 @@
               <td><b>{{ schoolLabel(r.school) }}</b></td>
               <td class="wrap-cell">{{ r.title }}</td>
               <td class="break">{{ r.filename }}</td>
-              <td class="nowrap">{{ fmtSize(r.size) }}</td>
+              <td class="nowrap">{{ r.entry_count }}</td>
               <td class="nowrap">{{ fmtDateTime(r.updated_at) }}</td>
               <td class="nowrap">
                 <div class="actions">
@@ -169,7 +169,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted } from 'vue'
-import { adminApi, fmtDateTime, fmtSize } from '../shared/api'
+import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
 const props = defineProps<{ kind: 'student' | 'teacher' }>()
@@ -365,10 +365,10 @@ async function saveEntry() {
     }
     if (editingId.value) {
       await adminApi('PUT', '/api/admin/roster-entries/' + editingId.value, body)
-      fb.ok(`${entryLabel.value}已更新，名单文件已同步`)
+      fb.ok(`${entryLabel.value}已更新`)
     } else {
       await adminApi('POST', '/api/admin/roster-entries', body)
-      fb.ok(`${entryLabel.value}已新增，名单文件已同步`)
+      fb.ok(`${entryLabel.value}已新增`)
     }
     showEntry.value = false
     await load()
@@ -380,10 +380,10 @@ async function saveEntry() {
 }
 
 async function removeEntry(e: any) {
-  if (!(await fb.confirm(`确定删除${entryLabel.value}「${e.name || e.exam_no}」吗？删除后会同步更新名单文件。`))) return
+  if (!(await fb.confirm(`确定删除${entryLabel.value}「${e.name || e.exam_no}」吗？`))) return
   try {
     await adminApi('DELETE', '/api/admin/roster-entries/' + e.id)
-    fb.ok('已删除，名单文件已同步')
+    fb.ok('已删除')
     await load()
   } catch (err: any) {
     fb.error(err.message || '删除失败')
@@ -393,11 +393,11 @@ async function removeEntry(e: any) {
 async function removeSelected() {
   const ids = [...selectedIds.value]
   if (ids.length === 0 || batchDeleting.value) return
-  if (!(await fb.confirm(`确定删除选中的 ${ids.length} 名${entryLabel.value}吗？删除后会同步更新名单文件。`))) return
+  if (!(await fb.confirm(`确定删除选中的 ${ids.length} 名${entryLabel.value}吗？`))) return
   batchDeleting.value = true
   try {
     const res = await adminApi<{ deleted?: number }>('POST', '/api/admin/roster-entries/batch-delete', { ids })
-    fb.ok(`已删除 ${res?.deleted ?? ids.length} 条记录，名单文件已同步`)
+    fb.ok(`已删除 ${res?.deleted ?? ids.length} 条记录`)
     clearSelection()
     await load()
   } catch (err: any) {

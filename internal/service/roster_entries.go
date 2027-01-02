@@ -6,11 +6,8 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -158,15 +155,15 @@ func (s *Service) targetRosterForEntry(kind, school string) (rosterID, rosterSch
 	if err != sql.ErrNoRows {
 		return "", "", err
 	}
+	rosterSchool = school
 	filename := school + "-学生名单.csv"
 	if kind == RosterKindTeacher {
 		filename = "任课教师名单.csv"
 		rosterSchool = ""
 	}
-	content := []byte("\xEF\xBB\xBF学校,班级,姓名,准考证号,机房\n")
-	r := newRoster(rosterSchool, kind, filename, content)
-	if _, err := s.db.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, content, r.CreatedAt, r.UpdatedAt); err != nil {
+	r := newRoster(rosterSchool, kind, filename, 0)
+	if _, err := s.db.Exec(`INSERT INTO rosters(id, school, kind, title, filename, created_at, updated_at) VALUES(?,?,?,?,?,?,?)`,
+		r.ID, r.School, r.Kind, r.Title, r.Filename, r.CreatedAt, r.UpdatedAt); err != nil {
 		return "", "", err
 	}
 	return r.ID, rosterSchool, nil
@@ -214,7 +211,7 @@ func (s *Service) rosterEntryExamNoExists(rosterID, examNo string, excludeID int
 	return n > 0, nil
 }
 
-// CreateRosterEntry 新增一名学生或教师；编辑后清单文件内容自动同步重写。
+// CreateRosterEntry 新增一名学生或教师。
 func (s *Service) CreateRosterEntry(in RosterEntryInput) (RosterEntry, error) {
 	kind, err := NormalizeRosterKind(in.Kind)
 	if err != nil {
@@ -263,13 +260,13 @@ func (s *Service) CreateRosterEntry(in RosterEntryInput) (RosterEntry, error) {
 	id, _ := res.LastInsertId()
 	e.ID = id
 	e.RosterID = rosterID
-	if err := s.rebuildRosterContent(rosterID); err != nil {
+	if err := s.touchRoster(rosterID); err != nil {
 		return RosterEntry{}, err
 	}
 	return e, nil
 }
 
-// UpdateRosterEntry 修改一条学生/教师记录，并同步重写对应名单文件。
+// UpdateRosterEntry 修改一条学生/教师记录。
 func (s *Service) UpdateRosterEntry(id int64, in RosterEntryInput) (RosterEntry, error) {
 	var rosterID, existingSchool, kind, rosterSchool string
 	err := s.db.QueryRow(`SELECT e.roster_id, e.school, r.kind, r.school FROM roster_entries e JOIN rosters r ON r.id = e.roster_id WHERE e.id=?`, id).
@@ -307,13 +304,13 @@ func (s *Service) UpdateRosterEntry(id int64, in RosterEntryInput) (RosterEntry,
 	}
 	e.ID = id
 	e.RosterID = rosterID
-	if err := s.rebuildRosterContent(rosterID); err != nil {
+	if err := s.touchRoster(rosterID); err != nil {
 		return RosterEntry{}, err
 	}
 	return e, nil
 }
 
-// DeleteRosterEntry 删除一条学生/教师记录，并同步重写对应名单文件。
+// DeleteRosterEntry 删除一条学生/教师记录。
 func (s *Service) DeleteRosterEntry(id int64) error {
 	var rosterID string
 	err := s.db.QueryRow(`SELECT roster_id FROM roster_entries WHERE id=?`, id).Scan(&rosterID)
@@ -326,10 +323,10 @@ func (s *Service) DeleteRosterEntry(id int64) error {
 	if _, err := s.db.Exec(`DELETE FROM roster_entries WHERE id=?`, id); err != nil {
 		return err
 	}
-	return s.rebuildRosterContent(rosterID)
+	return s.touchRoster(rosterID)
 }
 
-// DeleteRosterEntries 批量删除学生/教师记录，并同步重写受影响的名单文件，返回实际删除条数。
+// DeleteRosterEntries 批量删除学生/教师记录，返回实际删除条数。
 func (s *Service) DeleteRosterEntries(ids []int64) (int64, error) {
 	seen := make(map[int64]struct{}, len(ids))
 	clean := make([]int64, 0, len(ids))
@@ -397,95 +394,15 @@ func (s *Service) DeleteRosterEntries(ids []int64) (int64, error) {
 		return 0, err
 	}
 	for rosterID := range rosterIDs {
-		if err := s.rebuildRosterContent(rosterID); err != nil {
+		if err := s.touchRoster(rosterID); err != nil {
 			return deleted, err
 		}
 	}
 	return deleted, nil
 }
 
-// rebuildRosterContent 按条目表重新生成名单文件内容并更新名单大小与时间。
-// 原文件为 JSON 时仍输出 JSON；其余统一输出带表头的 CSV（原 .xlsx 文件名同步改为 .csv）。
-func (s *Service) rebuildRosterContent(rosterID string) error {
-	var filename, kind, rosterSchool string
-	err := s.db.QueryRow(`SELECT filename, kind, school FROM rosters WHERE id=?`, rosterID).Scan(&filename, &kind, &rosterSchool)
-	if err == sql.ErrNoRows {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	rows, err := s.db.Query(`SELECT school, class_name, name, exam_no, room_id FROM roster_entries WHERE roster_id=? ORDER BY id`, rosterID)
-	if err != nil {
-		return err
-	}
-	entries := make([]RosterEntry, 0)
-	for rows.Next() {
-		var e RosterEntry
-		if err := rows.Scan(&e.School, &e.ClassName, &e.Name, &e.ExamNo, &e.RoomID); err != nil {
-			rows.Close()
-			return err
-		}
-		if e.School == "" {
-			e.School = rosterSchool
-		}
-		if kind == RosterKindTeacher && e.ExamNo == "" && e.Name != "" {
-			e.ExamNo = CenterTeacherExamNo(e.School, e.Name)
-		}
-		entries = append(entries, e)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
-	var data []byte
-	lower := strings.ToLower(filename)
-	if strings.HasSuffix(lower, ".json") {
-		type jsonEntry struct {
-			School    string `json:"school"`
-			ClassName string `json:"class_name,omitempty"`
-			Name      string `json:"name"`
-			ExamNo    string `json:"exam_no"`
-			RoomID    string `json:"room_id,omitempty"`
-		}
-		out := make([]jsonEntry, 0, len(entries))
-		for _, e := range entries {
-			out = append(out, jsonEntry{School: e.School, ClassName: e.ClassName, Name: e.Name, ExamNo: e.ExamNo, RoomID: e.RoomID})
-		}
-		data, err = json.MarshalIndent(out, "", "  ")
-		if err != nil {
-			return err
-		}
-	} else {
-		var buf bytes.Buffer
-		buf.WriteString("\xEF\xBB\xBF")
-		w := csv.NewWriter(&buf)
-		_ = w.Write([]string{"学校", "班级", "姓名", "准考证号", "机房"})
-		for _, e := range entries {
-			_ = w.Write([]string{e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID})
-		}
-		w.Flush()
-		if err := w.Error(); err != nil {
-			return err
-		}
-		data = buf.Bytes()
-		if !strings.HasSuffix(lower, ".csv") {
-			base := strings.TrimSuffix(filename, path.Ext(filename))
-			if base == "" {
-				base = "名单"
-			}
-			filename = base + ".csv"
-		}
-	}
-	size := int64(len(data))
-	// 保留原始格式文件名但内容已重写，扩展名以实际内容格式为准（JSON 保持不变，其余为 CSV）
-	if !strings.HasSuffix(strings.ToLower(filename), ".json") && !strings.HasSuffix(strings.ToLower(filename), ".csv") {
-		filename = strings.TrimSuffix(filename, path.Ext(filename)) + ".csv"
-	}
-	_, err = s.db.Exec(`UPDATE rosters SET filename=?, size=?, content=?, updated_at=? WHERE id=?`,
-		filename, size, data, nowStr(), rosterID)
+func (s *Service) touchRoster(id string) error {
+	_, err := s.db.Exec(`UPDATE rosters SET updated_at=? WHERE id=?`, nowStr(), id)
 	return err
 }
 
@@ -568,89 +485,20 @@ func naturalLess(a, b string) bool {
 	return len(a) < len(b)
 }
 
-func parseRosterEntries(filename string, data []byte) ([]RosterEntry, error) {
-	name := strings.ToLower(strings.TrimSpace(filename))
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
-	switch {
-	case strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '['):
-		return parseRosterEntriesJSON(data)
-	case strings.HasSuffix(name, ".xlsx"):
-		records, err := parseXLSXRows(data)
-		if err != nil {
-			return nil, err
-		}
-		return parseRosterEntriesRecords(records)
-	default:
-		return parseRosterEntriesCSV(data)
-	}
-}
-
-func parseRosterEntriesJSON(data []byte) ([]RosterEntry, error) {
-	dec := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})))
-	dec.UseNumber()
-	var raw []map[string]any
-	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("JSON 解析失败: %w", err)
-	}
-	entries := make([]RosterEntry, 0, len(raw))
-	for _, m := range raw {
-		norm := make(map[string]any, len(m))
-		for k, v := range m {
-			norm[strings.ToLower(strings.TrimSpace(strings.TrimPrefix(k, "\ufeff")))] = v
-		}
-		pick := func(keys ...string) string {
-			for _, k := range keys {
-				if v, ok := norm[k]; ok && v != nil {
-					switch t := v.(type) {
-					case string:
-						if s := strings.TrimSpace(t); s != "" {
-							return s
-						}
-					case json.Number:
-						return t.String()
-					case bool:
-						return fmt.Sprint(t)
-					}
-				}
-			}
-			return ""
-		}
-		e := RosterEntry{
-			School:    pick("school", "school_name", "学校", "学校名称"),
-			ClassName: pick("class_name", "classname", "class", "班级", "班级名称"),
-			Name:      pick("name", "姓名", "学生姓名"),
-			ExamNo:    pick("exam_no", "examno", "准考证号", "考号", "学号"),
-			RoomID:    pick("room_id", "roomid", "room", "room_name", "机房", "机房名称", "机房id"),
-		}
-		if e.Name == "" && e.ExamNo == "" && e.School == "" && e.ClassName == "" {
-			continue
-		}
-		entries = append(entries, e)
-	}
-	if len(entries) == 0 {
-		return nil, errors.New("JSON 中没有有效数据")
-	}
-	return entries, nil
-}
-
 func parseRosterEntriesCSV(data []byte) ([]RosterEntry, error) {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if !utf8.Valid(data) {
 		out, err := simplifiedchinese.GBK.NewDecoder().Bytes(data)
-		if err != nil {
+		if err != nil || bytes.Contains(out, []byte("\uFFFD")) {
 			return nil, errors.New("文件编码无法识别，请使用 UTF-8 或 GBK 编码的 CSV")
 		}
 		data = bytes.TrimPrefix(out, []byte{0xEF, 0xBB, 0xBF})
 	}
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
 	r.TrimLeadingSpace = true
 	records, err := r.ReadAll()
 	if err != nil {
-		if err == io.EOF {
-			return nil, errors.New("CSV 中没有有效数据")
-		}
 		return nil, fmt.Errorf("CSV 解析失败: %w", err)
 	}
 	return parseRosterEntriesRecords(records)
@@ -727,4 +575,42 @@ func rosterHeaderMap(rec []string) (map[string]int, bool) {
 	_, hasExam := m["exam_no"]
 	_, hasName := m["name"]
 	return m, hasExam || hasName
+}
+
+type SchoolRoster struct {
+	Students []CandidateEntry `json:"students"`
+	Teachers []CandidateEntry `json:"teachers"`
+}
+
+type CandidateEntry struct {
+	School    string `json:"school"`
+	ClassName string `json:"class_name"`
+	Name      string `json:"name"`
+	ExamNo    string `json:"exam_no"`
+}
+
+// SchoolRosterEntries 按名单更新时间倒序返回本校考生，教师机按考号保留最新条目。
+func (s *Service) SchoolRosterEntries(school string) (SchoolRoster, error) {
+	out := SchoolRoster{Students: []CandidateEntry{}, Teachers: []CandidateEntry{}}
+	rows, err := s.db.Query(`SELECT r.kind, e.school, e.class_name, e.name, e.exam_no
+		FROM roster_entries e JOIN rosters r ON r.id=e.roster_id
+		WHERE e.school=? AND (r.kind='teacher' OR (r.kind='student' AND r.school=?))
+		ORDER BY r.updated_at DESC, r.created_at DESC, r.rowid DESC, e.id`, school, school)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind string
+		var e CandidateEntry
+		if err := rows.Scan(&kind, &e.School, &e.ClassName, &e.Name, &e.ExamNo); err != nil {
+			return out, err
+		}
+		if kind == RosterKindTeacher {
+			out.Teachers = append(out.Teachers, e)
+		} else {
+			out.Students = append(out.Students, e)
+		}
+	}
+	return out, rows.Err()
 }

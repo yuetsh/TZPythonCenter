@@ -21,7 +21,7 @@ func TestUnboundTokenCannotReportOrPull(t *testing.T) {
 	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusUnauthorized {
 		t.Fatalf("unbound token report status=%d out=%v, want 401", st, out)
 	}
-	for _, path := range []string{"/api/papers", "/api/rosters", "/api/papers/nope/answers"} {
+	for _, path := range []string{"/api/papers", "/api/roster-entries", "/api/papers/nope/answers"} {
 		req, err := http.NewRequest("GET", env.srv.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)

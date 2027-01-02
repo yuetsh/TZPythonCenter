@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"mime"
@@ -44,22 +43,13 @@ type Server struct {
 	webFS   fs.FS
 	handler http.Handler
 
-	loginMu    sync.Mutex
-	loginFails map[string]*loginFail
-
 	reportMu    sync.Mutex
 	reportStart time.Time
 	reportHits  int
 }
 
-type loginFail struct {
-	count       int
-	windowStart time.Time
-	lockedUntil time.Time
-}
-
 func New(svc *service.Service, appName string, webFS fs.FS) *Server {
-	s := &Server{svc: svc, appName: appName, webFS: webFS, loginFails: map[string]*loginFail{}}
+	s := &Server{svc: svc, appName: appName, webFS: webFS}
 	s.routes()
 	return s
 }
@@ -79,8 +69,7 @@ func (s *Server) routes() {
 	r.Get("/api/papers", s.publicPapers)
 	r.Get("/api/papers/{id}/download", s.publicPaperDownload)
 	r.Get("/api/papers/{id}/answers", s.publicPaperAnswers)
-	r.Get("/api/rosters", s.publicRosters)
-	r.Get("/api/rosters/{id}/download", s.publicRosterDownload)
+	r.Get("/api/roster-entries", s.publicRosterEntries)
 	r.Post("/api/rooms/bind", s.publicBindRoom)
 	r.Post("/api/rooms/unbind", s.publicUnbindRoom)
 
@@ -101,7 +90,6 @@ func (s *Server) routes() {
 			r.Get("/submissions", s.adminListSubmissions)
 			r.Get("/submissions/{id}", s.adminGetSubmission)
 			r.Get("/export/submissions.csv", s.adminExportCSV)
-			r.Get("/export/submissions.json", s.adminExportJSON)
 			r.Get("/batches", s.adminBatches)
 			r.Get("/tokens", s.adminListTokens)
 			r.Post("/tokens", s.adminCreateToken)
@@ -389,17 +377,10 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	if req.Username == "" {
 		req.Username = service.DefaultAdminUser
 	}
-	ip := clientIP(r)
-	if wait, locked := s.loginLocked(ip); locked {
-		fail(w, http.StatusTooManyRequests, 42900, fmt.Sprintf("登录失败次数过多，请 %d 秒后再试", wait))
-		return
-	}
 	if !s.svc.CheckAdminLogin(req.Username, req.Password) {
-		s.recordLoginFail(ip)
 		fail(w, http.StatusBadRequest, 40001, "用户名或密码错误")
 		return
 	}
-	s.clearLoginFail(ip)
 	username := s.svc.AdminUsername(req.Username)
 	token, err := s.svc.CreateSession("admin", username, adminTTL)
 	if err != nil {
@@ -408,46 +389,6 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, adminCookie, token, "/", int(adminTTL.Seconds()))
 	ok(w, map[string]any{"username": username, "csrf_token": auth.CSRFForToken(token)})
-}
-
-func (s *Server) loginLocked(key string) (int, bool) {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	st, ok := s.loginFails[key]
-	if !ok {
-		return 0, false
-	}
-	now := time.Now()
-	if !st.lockedUntil.IsZero() && now.Before(st.lockedUntil) {
-		return int(st.lockedUntil.Sub(now).Seconds()) + 1, true
-	}
-	if now.Sub(st.windowStart) > 5*time.Minute {
-		delete(s.loginFails, key)
-	}
-	return 0, false
-}
-
-func (s *Server) recordLoginFail(key string) {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	now := time.Now()
-	st, ok := s.loginFails[key]
-	if !ok || now.Sub(st.windowStart) > 5*time.Minute {
-		st = &loginFail{windowStart: now}
-		s.loginFails[key] = st
-	}
-	st.count++
-	if st.count >= 5 {
-		st.lockedUntil = now.Add(5 * time.Minute)
-		st.count = 0
-		st.windowStart = now
-	}
-}
-
-func (s *Server) clearLoginFail(key string) {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	delete(s.loginFails, key)
 }
 
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
@@ -610,19 +551,6 @@ func (s *Server) adminExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	name := "submissions-" + time.Now().Format("20060102-150405") + ".csv"
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(data)
-}
-
-func (s *Server) adminExportJSON(w http.ResponseWriter, r *http.Request) {
-	data, err := s.svc.ExportJSON(parseFilter(r))
-	if err != nil {
-		s.respondErr(w, err)
-		return
-	}
-	name := "submissions-" + time.Now().Format("20060102-150405") + ".json"
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)

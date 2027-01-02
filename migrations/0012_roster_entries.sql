@@ -1,4 +1,4 @@
--- 名单库条目：学生 / 教师名单支持逐条增删改查，编辑后自动重写对应名单文件
+-- 名单库条目：学生和教师名单支持逐条增删改查
 CREATE TABLE IF NOT EXISTS roster_entries (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   roster_id  TEXT NOT NULL,

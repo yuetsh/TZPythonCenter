@@ -3,49 +3,12 @@ package service
 import (
 	"bytes"
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"tzpythoncenter/internal/model"
 )
-
-// ExportJSON 导出筛选条件下的全部记录，records 结构与教师机上报格式一致。
-func (s *Service) ExportJSON(f SubmissionFilter) ([]byte, error) {
-	rows, err := s.loadExportRows(f)
-	if err != nil {
-		return nil, err
-	}
-	records := make([]model.ReportRecord, 0, len(rows))
-	for _, d := range rows {
-		total := 0.0
-		if d.TotalScore != nil {
-			total = *d.TotalScore
-		}
-		records = append(records, model.ReportRecord{
-			ClientUUID: d.ClientUUID, Revision: d.Revision, ExamNo: d.ExamNo, Name: d.Name, ClassName: d.ClassName,
-			RoomID: d.RoomID, SessionID: d.SessionID, SessionName: d.SessionName, ExamID: d.ExamID, ExamTitle: d.ExamTitle, SubmittedAt: d.SubmittedAt, UpdatedAt: d.UpdatedAt,
-			IP: d.IP, UA: d.UA, Answers: d.Answers, Scores: d.Scores, TotalScore: total,
-		})
-	}
-	payload := struct {
-		ExportedAt string               `json:"exported_at"`
-		RoomID     string               `json:"room_id,omitempty"`
-		ExamID     string               `json:"exam_id,omitempty"`
-		SessionID  string               `json:"session_id,omitempty"`
-		Records    []model.ReportRecord `json:"records"`
-	}{
-		ExportedAt: nowStr(),
-		RoomID:     strings.TrimSpace(f.RoomID),
-		ExamID:     strings.TrimSpace(f.ExamID),
-		SessionID:  strings.TrimSpace(f.SessionID),
-		Records:    records,
-	}
-	return json.MarshalIndent(payload, "", "  ")
-}
 
 // ExportCSV 导出成绩 CSV（UTF-8 BOM，Excel 可直接打开），包含每题得分列。
 func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
@@ -72,7 +35,7 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 	for _, q := range qids {
 		header = append(header, q+"_得分")
 	}
-	_ = w.Write(header)
+	_ = w.Write(csvTextRow(header))
 	for _, d := range rows {
 		roomName := d.RoomName
 		if roomName == "" {
@@ -87,7 +50,7 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 		for _, q := range qids {
 			rec = append(rec, scoreMap[q])
 		}
-		_ = w.Write(rec)
+		_ = w.Write(csvTextRow(rec))
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
@@ -108,4 +71,15 @@ func (s *Service) Backup() (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// csvTextRow 避免表格软件把姓名、题号或作答等文本解释为公式。只处理导出副本。
+func csvTextRow(row []string) []string {
+	for i, v := range row {
+		text := strings.TrimSpace(v)
+		if len(text) > 0 && strings.ContainsAny(text[:1], "=+-@") {
+			row[i] = "'" + v
+		}
+	}
+	return row
 }

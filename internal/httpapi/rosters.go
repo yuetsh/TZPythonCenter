@@ -14,8 +14,8 @@ import (
 
 // ---------- 公开名单库接口（供教师机拉取） ----------
 
-// publicRosters 按学校返回名单库列表：必须携带机房上报令牌，且只能拉取本机房绑定学校的名单。
-func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
+// publicRosterEntries 按学校返回学生和教师条目：必须携带机房上报令牌，且只能拉取本机房绑定学校的名单。
+func (s *Server) publicRosterEntries(w http.ResponseWriter, r *http.Request) {
 	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil)
 	if err != nil {
 		s.respondErr(w, err)
@@ -30,30 +30,13 @@ func (s *Server) publicRosters(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, 40300, "只能拉取本机房绑定学校的名单")
 		return
 	}
-	list, err := s.svc.ListRosters(school, r.URL.Query().Get("kind"))
+	entries, err := s.svc.SchoolRosterEntries(school)
 	if err != nil {
 		s.respondErr(w, err)
 		return
 	}
-	ok(w, map[string]any{"rosters": list})
-}
-
-func (s *Server) publicRosterDownload(w http.ResponseWriter, r *http.Request) {
-	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil)
-	if err != nil {
-		s.respondErr(w, err)
-		return
-	}
-	roster, data, err := s.svc.GetRoster(chi.URLParam(r, "id"))
-	if err != nil {
-		s.respondErr(w, err)
-		return
-	}
-	if roster.Kind != service.RosterKindTeacher && (tok.School == "" || roster.School != tok.School) {
-		fail(w, http.StatusForbidden, 40300, "只能下载本机房绑定学校的名单")
-		return
-	}
-	writeRosterDownload(w, roster, data)
+	w.Header().Set("Cache-Control", "no-store")
+	ok(w, entries)
 }
 
 func (s *Server) adminRosterDownload(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +56,7 @@ func writeRosterDownload(w http.ResponseWriter, roster service.Roster, data []by
 	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
 		w.Header().Set("Content-Disposition", cd)
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)

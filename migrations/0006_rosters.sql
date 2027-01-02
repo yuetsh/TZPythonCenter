@@ -1,4 +1,4 @@
--- 学生名单库：保存可被教师机拉取的名单原始文件（.csv / .json）
+-- 名单库元数据
 CREATE TABLE IF NOT EXISTS rosters (
   id         TEXT PRIMARY KEY,
   title      TEXT NOT NULL,

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -304,10 +305,6 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 	}
 
 	// 导出
-	st, out = env.adminJSON("GET", "/api/admin/export/submissions.json?room_id=room-1&exam_id=e_001", nil)
-	if st != 200 || out["records"] == nil {
-		t.Fatalf("export json unexpected: %d %v", st, out)
-	}
 	req, _ := http.NewRequest("GET", env.srv.URL+"/api/admin/export/submissions.csv?room_id=room-1", nil)
 	resp, err := env.client.Do(req)
 	if err != nil {
@@ -364,15 +361,12 @@ func TestAdminAuthAndTokens(t *testing.T) {
 	if st, _ := env.adminJSON("GET", "/api/admin/info", nil); st != http.StatusUnauthorized {
 		t.Fatalf("unauth admin status = %d", st)
 	}
-	// 错误密码
-	body, _ := json.Marshal(map[string]string{"username": "admin", "password": "wrong"})
-	resp, err := http.Post(env.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode == 200 {
-		t.Fatalf("wrong password should fail")
+	// 连续输错密码后仍可立即使用正确密码登录。
+	wrong := map[string]string{"username": "admin", "password": "wrong"}
+	for i := 1; i <= 6; i++ {
+		if st, _ := env.adminJSON("POST", "/api/admin/login", wrong); st != http.StatusBadRequest {
+			t.Fatalf("wrong password attempt %d: status = %d", i, st)
+		}
 	}
 
 	env.login()
@@ -811,10 +805,14 @@ func TestReportSessionDistinctAndFilter(t *testing.T) {
 	if len(exams) != 2 {
 		t.Fatalf("exams should split by session: %v", exams)
 	}
-	_, out = env.adminJSON("GET", "/api/admin/export/submissions.json?session_id=sess-a", nil)
-	recs := out["records"].([]any)
-	if len(recs) != 1 || recs[0].(map[string]any)["session_id"] != "sess-a" || recs[0].(map[string]any)["session_name"] != "上午场" {
-		t.Fatalf("export session unexpected: %v", out)
+	resp, err := env.client.Get(env.srv.URL + "/api/admin/export/submissions.csv?session_id=sess-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	records, err := csv.NewReader(resp.Body).ReadAll()
+	if err != nil || len(records) != 2 || records[1][4] != "sess-a" || records[1][5] != "上午场" {
+		t.Fatalf("filtered export: %v %v", records, err)
 	}
 	_, out = env.adminJSON("GET", "/api/admin/batches", nil)
 	found := false

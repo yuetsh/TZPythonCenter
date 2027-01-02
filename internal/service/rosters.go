@@ -2,7 +2,8 @@ package service
 
 import (
 	"bytes"
-	"encoding/json"
+	"database/sql"
+	"encoding/csv"
 	"fmt"
 	"path"
 	"strings"
@@ -10,7 +11,7 @@ import (
 	"tzpythoncenter/internal/auth"
 )
 
-const maxRosterSize = 10 << 20 // 单份名单文件上限（与教师机名单导入一致）
+const maxRosterSize = 10 << 20 // 单份 CSV 上传上限
 
 // 名单类型：学生名单 / 教师名单（教师任课老师也参加考试，班级为「教师」）。
 const (
@@ -40,14 +41,14 @@ func rosterKindLabel(kind string) string {
 
 // Roster 是数据中心名单库中的一份名单元信息（不含内容）。
 type Roster struct {
-	ID        string `json:"id"`
-	School    string `json:"school"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID         string `json:"id"`
+	School     string `json:"school"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	Filename   string `json:"filename"`
+	EntryCount int    `json:"entry_count"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 func sanitizeRosterFilename(name string) string {
@@ -56,9 +57,6 @@ func sanitizeRosterFilename(name string) string {
 		name = name[i+1:]
 	}
 	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "名单.csv"
-	}
 	return truncateRunes(name, 200)
 }
 
@@ -86,27 +84,8 @@ func validateRosterPayload(kind, filename string, data []byte) (string, string, 
 	if len(data) > maxRosterSize {
 		return "", "", "", badRequest(fmt.Sprintf("名单文件不能超过 %d MB", maxRosterSize>>20))
 	}
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
-	lower := strings.ToLower(filename)
-	switch {
-	case strings.HasSuffix(lower, ".json"):
-		var arr []json.RawMessage
-		if err := json.Unmarshal(trimmed, &arr); err != nil {
-			return "", "", "", badRequest(label + " JSON 解析失败：应为对象数组")
-		}
-		if len(arr) == 0 {
-			return "", "", "", badRequest(label + " JSON 中没有数据")
-		}
-	case strings.HasSuffix(lower, ".csv"):
-		if len(trimmed) == 0 {
-			return "", "", "", badRequest("文件为空")
-		}
-	case strings.HasSuffix(lower, ".xlsx"):
-		if _, err := parseXLSXRows(data); err != nil {
-			return "", "", "", badRequest(label + " Excel 解析失败：" + err.Error())
-		}
-	default:
-		return "", "", "", badRequest("仅支持 .csv、.json 或 .xlsx 格式的名单文件")
+	if !strings.EqualFold(path.Ext(filename), ".csv") {
+		return "", "", "", badRequest("仅支持 .csv 格式的名单文件")
 	}
 	return kind, label, filename, nil
 }
@@ -146,23 +125,22 @@ func validateUploadedRosterEntries(kind, rosterSchool string, entries []RosterEn
 	return out, nil
 }
 
-func newRoster(school, kind, filename string, data []byte) Roster {
+func newRoster(school, kind, filename string, count int) Roster {
 	now := nowStr()
 	return Roster{
-		ID:        auth.RandomToken(12),
-		School:    school,
-		Kind:      kind,
-		Title:     rosterTitleFromFilename(filename),
-		Filename:  filename,
-		Size:      int64(len(data)),
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:         auth.RandomToken(12),
+		School:     school,
+		Kind:       kind,
+		Title:      rosterTitleFromFilename(filename),
+		Filename:   filename,
+		EntryCount: count,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 }
 
 // CreateRoster 保存一份名单到名单库。
-// 学生名单归属指定学校，供该校教师机拉取；教师名单是全局唯一一份（school 为空），
-// 各校教师机拉取后在导入时按「学校」列只保留本校教师。
+// 学生名单按学校上传。教师名单可含多校教师，拉取时按条目中的学校筛选。
 func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Roster, error) {
 	kind, err := NormalizeRosterKind(kind)
 	if err != nil {
@@ -187,7 +165,7 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 	if err != nil {
 		return Roster{}, err
 	}
-	entries, perr := parseRosterEntries(filename, data)
+	entries, perr := parseRosterEntriesCSV(data)
 	if perr != nil {
 		return Roster{}, badRequest(label + "解析失败：" + perr.Error())
 	}
@@ -195,14 +173,14 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 	if err != nil {
 		return Roster{}, err
 	}
-	r := newRoster(school, kind, filename, data)
+	r := newRoster(school, kind, filename, len(entries))
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Roster{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, data, r.CreatedAt, r.UpdatedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, created_at, updated_at) VALUES(?,?,?,?,?,?,?)`,
+		r.ID, r.School, r.Kind, r.Title, r.Filename, r.CreatedAt, r.UpdatedAt); err != nil {
 		return Roster{}, err
 	}
 	now := r.CreatedAt
@@ -214,7 +192,7 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 	if err := tx.Commit(); err != nil {
 		return Roster{}, err
 	}
-	s.logf("%s已入库 %s: [%s] %s (%s, %d bytes)", label, r.ID, school, r.Title, r.Filename, r.Size)
+	s.logf("%s已入库 %s: [%s] %s (%s, %d 人)", label, r.ID, school, r.Title, r.Filename, r.EntryCount)
 	return r, nil
 }
 
@@ -230,7 +208,7 @@ func (s *Service) ListRosters(school, kind string) ([]Roster, error) {
 			return nil, err
 		}
 	}
-	sqlStr := `SELECT id, school, kind, title, filename, size, created_at, updated_at FROM rosters`
+	sqlStr := `SELECT id, school, kind, title, filename, (SELECT COUNT(*) FROM roster_entries WHERE roster_id=rosters.id), created_at, updated_at FROM rosters`
 	var where []string
 	var args []any
 	if school != "" {
@@ -260,7 +238,7 @@ func (s *Service) ListRosters(school, kind string) ([]Roster, error) {
 	out := make([]Roster, 0)
 	for rows.Next() {
 		var r Roster
-		if err := rows.Scan(&r.ID, &r.School, &r.Kind, &r.Title, &r.Filename, &r.Size, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.School, &r.Kind, &r.Title, &r.Filename, &r.EntryCount, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -268,20 +246,39 @@ func (s *Service) ListRosters(school, kind string) ([]Roster, error) {
 	return out, rows.Err()
 }
 
-// GetRoster 返回名单元信息与原始文件内容。
+// GetRoster 从当前名单条目生成 CSV，不保存上传文件或副本。
 func (s *Service) GetRoster(id string) (Roster, []byte, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return Roster{}, nil, notFound("名单不存在")
-	}
 	var r Roster
-	var data []byte
-	err := s.db.QueryRow(`SELECT id, school, kind, title, filename, size, content, created_at, updated_at FROM rosters WHERE id=?`, id).
-		Scan(&r.ID, &r.School, &r.Kind, &r.Title, &r.Filename, &r.Size, &data, &r.CreatedAt, &r.UpdatedAt)
-	if err != nil {
+	err := s.db.QueryRow(`SELECT id,school,kind,title,filename,created_at,updated_at FROM rosters WHERE id=?`, strings.TrimSpace(id)).
+		Scan(&r.ID, &r.School, &r.Kind, &r.Title, &r.Filename, &r.CreatedAt, &r.UpdatedAt)
+	if err == sql.ErrNoRows {
 		return Roster{}, nil, notFound("名单不存在或已被删除")
 	}
-	return r, data, nil
+	if err != nil {
+		return Roster{}, nil, err
+	}
+	rows, err := s.db.Query(`SELECT school,class_name,name,exam_no,room_id FROM roster_entries WHERE roster_id=? ORDER BY id`, r.ID)
+	if err != nil {
+		return Roster{}, nil, err
+	}
+	defer rows.Close()
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff")
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"学校", "班级", "姓名", "准考证号", "机房"})
+	for rows.Next() {
+		var e RosterEntry
+		if err := rows.Scan(&e.School, &e.ClassName, &e.Name, &e.ExamNo, &e.RoomID); err != nil {
+			return Roster{}, nil, err
+		}
+		_ = w.Write(csvTextRow([]string{e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID}))
+		r.EntryCount++
+	}
+	if err := rows.Err(); err != nil {
+		return Roster{}, nil, err
+	}
+	w.Flush()
+	return r, buf.Bytes(), w.Error()
 }
 
 // DeleteRoster 从名单库删除一份名单及其条目。
