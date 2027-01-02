@@ -215,3 +215,32 @@ func (s *Server) adminDeleteRoster(w http.ResponseWriter, r *http.Request) {
 	}
 	ok(w, nil)
 }
+
+func (s *Server) rosterLoginCodes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	var in struct {
+		School  string   `json:"school"`
+		ExamNos []string `json:"exam_nos"`
+		Reset   string   `json:"reset"`
+		Refresh bool     `json:"refresh"`
+	}
+	if err := readJSON(r, 1<<20, &in); err != nil {
+		fail(w, 400, 40001, err.Error())
+		return
+	}
+	if tok.School == "" || tok.School != strings.TrimSpace(in.School) {
+		fail(w, 403, 40300, "只能管理本机房绑定学校的登录码")
+		return
+	}
+	codes, err := s.svc.SchoolLoginCodes(tok.School, in.ExamNos, in.Reset, in.Refresh)
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, map[string]any{"codes": codes})
+}

@@ -53,6 +53,7 @@ type SubmissionSummary struct {
 }
 
 type SubmissionDetail struct {
+	ScoreVersion int `json:"score_version"`
 	SubmissionSummary
 	ClientUUID string                     `json:"client_uuid"`
 	IP         string                     `json:"ip"`
@@ -341,14 +342,15 @@ func (s *Service) ListSubmissions(f SubmissionFilter) ([]SubmissionSummary, int,
 func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 	var d SubmissionDetail
 	var total sql.NullFloat64
-	var answersJSON, scoresJSON string
+	var answersJSON, scoresJSON, paperJSON string
 	err := s.db.QueryRow(`SELECT id, room_id, school, room_name, teacher_name, exam_id, exam_title, session_id, session_name, exam_no, name, class_name, total_score, revision,
 		submitted_at, updated_at, first_received_at, last_received_at, last_batch_id,
-		client_uuid, ip, ua, answers_json, scores_json
-		FROM submissions WHERE id=?`, id).Scan(
+		client_uuid, ip, ua, answers_json, scores_json,score_version,
+        COALESCE((SELECT paper_json FROM submission_papers WHERE snapshot_key=submissions.snapshot_key),'')
+        FROM submissions WHERE id=?`, id).Scan(
 		&d.ID, &d.RoomID, &d.School, &d.RoomName, &d.TeacherName, &d.ExamID, &d.ExamTitle, &d.SessionID, &d.SessionName, &d.ExamNo, &d.Name, &d.ClassName, &total, &d.Revision,
 		&d.SubmittedAt, &d.UpdatedAt, &d.FirstReceivedAt, &d.LastReceivedAt, &d.LastBatchID,
-		&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON)
+		&d.ClientUUID, &d.IP, &d.UA, &answersJSON, &scoresJSON, &d.ScoreVersion, &paperJSON)
 	if err == sql.ErrNoRows {
 		return nil, notFound("记录不存在")
 	}
@@ -363,9 +365,7 @@ func (s *Service) GetSubmission(id int64) (*SubmissionDetail, error) {
 	_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
 	d.Scores = []model.ReportScore{}
 	_ = json.Unmarshal([]byte(scoresJSON), &d.Scores)
-	var paperJSON string
-	if err := s.db.QueryRow(`SELECT paper_json FROM submission_papers WHERE room_id=? AND session_id=? AND exam_id=?`,
-		d.RoomID, d.SessionID, d.ExamID).Scan(&paperJSON); err == nil && paperJSON != "" {
+	if paperJSON != "" {
 		var paper model.ReportPaper
 		if json.Unmarshal([]byte(paperJSON), &paper) == nil && len(paper.Questions) > 0 {
 			d.Paper = &paper

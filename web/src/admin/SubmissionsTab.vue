@@ -152,12 +152,12 @@
                   v-for="opt in optionRows(item)"
                   :key="opt.key"
                   class="opt-row"
-                  :class="{ selected: opt.selected, correct: opt.correct, wrong: opt.selected && !opt.correct }"
+                  :class="{ selected: opt.selected, correct: opt.correct, wrong: opt.selected && opt.correct === false }"
                 >
                   <span class="opt-key">{{ optionKeyLabel(opt.key) }}</span>
                   <span class="opt-text">{{ opt.text }}</span>
                   <span v-if="opt.selected && opt.correct" class="badge ok">已选 · 正确</span>
-                  <span v-else-if="opt.selected" class="badge err">已选</span>
+                  <span v-else-if="opt.selected" class="badge" :class="{ err: opt.correct === false }">已选</span>
                   <span v-else-if="opt.correct" class="badge ok">正确答案</span>
                 </div>
               </div>
@@ -165,6 +165,7 @@
 
             <!-- 填空题 -->
             <div v-else-if="item.type === 'blank'" class="answer-box" :class="item.stateClass">
+              <div v-if="item.score?.source === 'run_ok'" class="ok-text">运行结果与参考程序一致，按整题给分。</div>
               <template v-if="item.paper?.code_template">
                 <div class="muted label-line">代码填空（已填入学生作答）：</div>
                 <div class="code-template-review mono">
@@ -406,7 +407,13 @@ function rawBlank(item: QItem, bi: number): string {
   return typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v)
 }
 
-function blankOk(b: any, v: string): boolean | null {
+function hasIndividualVerdict(item: QItem) {
+  return !['void', 'full_credit', 'run_ok'].includes(item.score?.source) &&
+    !['void', 'full_credit'].includes(item.paper?.scoring) && item.score?.score != null
+}
+
+function blankOk(item: QItem, b: any, v: string): boolean | null {
+  if (!hasIndividualVerdict(item)) return null
   if (!b || !Array.isArray(b.accept) || b.accept.length === 0) return null
   const trim = b.trim !== false
   const val = trim ? String(v || '').trim() : String(v || '')
@@ -427,7 +434,7 @@ function blankRows(item: QItem): { index: number; value: string; accept: string[
     const spec = specs[i] || null
     const value = rawBlank(item, i)
     const accept = spec && Array.isArray(spec.accept) ? spec.accept.map((x: any) => String(x)) : []
-    out.push({ index: i, value, accept, ok: spec ? blankOk(spec, value) : null })
+    out.push({ index: i, value, accept, ok: spec ? blankOk(item, spec, value) : null })
   }
   return out
 }
@@ -436,7 +443,7 @@ function blankClass(item: QItem, bi: number): string {
   const specs = item.paper && Array.isArray(item.paper.blanks) ? item.paper.blanks : []
   const spec = specs[bi]
   if (!spec) return ''
-  const ok = blankOk(spec, rawBlank(item, bi))
+  const ok = blankOk(item, spec, rawBlank(item, bi))
   return ok === true ? 'ok' : ok === false ? 'err' : ''
 }
 
@@ -556,7 +563,7 @@ function correctOptionKeys(item: QItem): string[] {
   return correctChoiceKeys(item.paper)
 }
 
-function optionRows(item: QItem): { key: string; text: string; selected: boolean; correct: boolean }[] {
+function optionRows(item: QItem): { key: string; text: string; selected: boolean; correct: boolean | null }[] {
   let options: any[] = []
   if (item.type === 'judge') {
     options = item.paper?.options?.length ? item.paper.options : [{ key: 'true', text: '正确' }, { key: 'false', text: '错误' }]
@@ -572,7 +579,7 @@ function optionRows(item: QItem): { key: string; text: string; selected: boolean
       key,
       text: String(o?.text ?? ''),
       selected: selected.has(key),
-      correct: correct.has(key),
+      correct: correct.size && hasIndividualVerdict(item) ? correct.has(key) : null,
     }
   })
 }

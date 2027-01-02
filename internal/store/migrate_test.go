@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"tzpythoncenter"
 )
@@ -123,5 +124,48 @@ func TestMigrateSchoolsFromExistingData(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "学校A" || got[1] != "学校B" {
 		t.Fatalf("schools backfill = %v", got)
+	}
+}
+
+func TestMigrateLegacySubmissionSnapshot(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "legacy-paper.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	legacy := fstest.MapFS{}
+	files, err := fs.ReadDir(tzpythoncenter.MigrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.IsDir() || f.Name() >= "0017" {
+			continue
+		}
+		path := "migrations/" + f.Name()
+		data, err := fs.ReadFile(tzpythoncenter.MigrationsFS, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy[path] = &fstest.MapFile{Data: data}
+	}
+	if err = Migrate(db, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO submissions(room_id,exam_id,session_id,exam_no,first_received_at,last_received_at)
+ VALUES('R','E','A','1','t','t'),('R','E','B','2','t','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO submission_papers(room_id,exam_id,session_id,paper_json,updated_at)
+ VALUES('R','E','A','{"questions":[]}','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if err = Migrate(db, tzpythoncenter.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = db.QueryRow(`SELECT COUNT(*) FROM submissions s LEFT JOIN submission_papers p USING(snapshot_key)
+ WHERE s.score_version=0 AND ((s.session_id='A' AND p.paper_json='{"questions":[]}') OR (s.session_id='B' AND p.paper_json IS NULL))`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("matching rows=%d, err=%v", count, err)
 	}
 }

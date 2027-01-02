@@ -225,11 +225,12 @@ func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byt
 
 // IngestResult 是一批上报的处理结果。
 type IngestResult struct {
-	BatchID  string `json:"batch_id"`
-	Received int    `json:"received"`
-	Inserted int    `json:"inserted"`
-	Updated  int    `json:"updated"`
-	Ignored  int    `json:"ignored"`
+	Duplicates int    `json:"duplicates"` // ignored 中内容、身份和版本均相同的重复记录
+	BatchID    string `json:"batch_id"`
+	Received   int    `json:"received"`
+	Inserted   int    `json:"inserted"`
+	Updated    int    `json:"updated"`
+	Ignored    int    `json:"ignored"`
 }
 
 const maxRecordsPerBatch = 5000
@@ -291,6 +292,12 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 	cleaned := make([]cleanedRec, 0, len(batch.Records))
 	for i := range batch.Records {
 		rec := batch.Records[i]
+		if rec.ScoreVersion < 0 {
+			return IngestResult{}, badRequest("无效成绩版本")
+		}
+		if len(batch.Questions) > 0 && batch.ExamID != "" && rec.ExamID != "" && batch.ExamID != rec.ExamID {
+			return IngestResult{}, badRequest("题目快照与记录试卷编号不一致")
+		}
 		examNo := strings.TrimSpace(rec.ExamNo)
 		examID := strings.TrimSpace(rec.ExamID)
 		if examID == "" {
@@ -355,13 +362,15 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		})
 	}
 
-	var paperJSON string
+	var paperJSON, snapshotKey string
 	if len(batch.Questions) > 0 {
-		pb, perr := json.Marshal(model.ReportPaper{MultiplePartial: batch.MultiplePartial, Questions: batch.Questions})
+		pb, perr := json.Marshal(model.ReportPaper{Version: batch.PaperVersion, MultiplePartial: batch.MultiplePartial, Questions: batch.Questions})
 		if perr != nil {
 			return IngestResult{}, perr
 		}
 		paperJSON = string(pb)
+		hash := sha256.Sum256(pb)
+		snapshotKey = hex.EncodeToString(hash[:])
 	}
 
 	tx, err := s.db.Begin()
@@ -372,56 +381,57 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 
 	now := nowStr()
 	res := IngestResult{BatchID: batchID, Received: len(cleaned)}
-	changedPapers := map[string]cleanedRec{}
+
 	for _, c := range cleaned {
 		rec := c.rec
 		var oldID int64
-		var oldRev int
-		var oldUpdated string
-		err = tx.QueryRow(`SELECT id, revision, updated_at FROM submissions WHERE room_id=? AND session_id=? AND exam_no=?`,
-			c.roomID, c.sessionID, c.examNo).Scan(&oldID, &oldRev, &oldUpdated)
+		var oldRev, oldVersion int
+		var oldUpdated, oldUUID, oldSnapshot, oldExam string
+		var matches bool
+		err = tx.QueryRow(`SELECT id,revision,score_version,updated_at,client_uuid,snapshot_key,exam_id,
+			(total_score IS ? AND answers_json=? AND scores_json=?)
+			FROM submissions WHERE room_id=? AND session_id=? AND exam_no=?`,
+			rec.TotalScore, c.answersJSON, c.scoresJSON, c.roomID, c.sessionID, c.examNo).
+			Scan(&oldID, &oldRev, &oldVersion, &oldUpdated, &oldUUID, &oldSnapshot, &oldExam, &matches)
 		switch {
 		case err == sql.ErrNoRows:
 			if _, err := tx.Exec(`INSERT INTO submissions(
 				room_id, school, room_name, teacher_name, exam_id, session_id, session_name, exam_no, client_uuid, revision, name, class_name, exam_title,
 				submitted_at, updated_at, ip, ua, answers_json, scores_json, total_score,
-				token_id, last_batch_id, first_received_at, last_received_at
-			) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				token_id, last_batch_id, first_received_at, last_received_at,score_version,snapshot_key
+			) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				c.roomID, c.school, roomName, teacherName, c.examID, c.sessionID, c.sessionName, c.examNo, rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
-				tok.ID, batchID, now, now); err != nil {
+				tok.ID, batchID, now, now, rec.ScoreVersion, snapshotKey); err != nil {
 				return IngestResult{}, err
 			}
-			changedPapers[c.roomID+"\x00"+c.sessionID+"\x00"+c.examID] = c
 			res.Inserted++
 		case err != nil:
 			return IngestResult{}, err
 		default:
-			if !newerIncoming(rec.Revision, rec.UpdatedAt, oldRev, oldUpdated) {
+			if oldExam != c.examID || !newerIncoming(rec.Revision, rec.ScoreVersion, rec.UpdatedAt, oldRev, oldVersion, oldUpdated) {
+				if oldExam == c.examID && rec.Revision == oldRev && rec.ScoreVersion == oldVersion && rec.ClientUUID == oldUUID && matches && snapshotKey == oldSnapshot && rec.UpdatedAt == oldUpdated {
+					res.Duplicates++
+				}
 				res.Ignored++
 				continue
 			}
 			if _, err := tx.Exec(`UPDATE submissions SET
 				client_uuid=?, revision=?, name=?, class_name=?, exam_title=?, session_name=?,
 				submitted_at=?, updated_at=?, ip=?, ua=?, answers_json=?, scores_json=?, total_score=?,
-				school=?, room_name=?, teacher_name=?, token_id=?, last_batch_id=?, last_received_at=?
+				school=?, room_name=?, teacher_name=?, token_id=?, last_batch_id=?, last_received_at=?,score_version=?,snapshot_key=COALESCE(NULLIF(?,''),snapshot_key)
 				WHERE id=?`,
 				rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle, c.sessionName,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
-				c.school, roomName, teacherName, tok.ID, batchID, now, oldID); err != nil {
+				c.school, roomName, teacherName, tok.ID, batchID, now, rec.ScoreVersion, snapshotKey, oldID); err != nil {
 				return IngestResult{}, err
 			}
-			changedPapers[c.roomID+"\x00"+c.sessionID+"\x00"+c.examID] = c
 			res.Updated++
 		}
 	}
-	if paperJSON != "" {
-		for _, c := range changedPapers {
-			if _, err := tx.Exec(`INSERT INTO submission_papers(room_id, session_id, exam_id, paper_json, updated_at) VALUES(?,?,?,?,?)
-				ON CONFLICT(room_id, session_id, exam_id) DO UPDATE SET paper_json=excluded.paper_json, updated_at=excluded.updated_at`,
-				c.roomID, c.sessionID, c.examID, paperJSON, now); err != nil {
-				return IngestResult{}, err
-			}
+	if snapshotKey != "" && res.Inserted+res.Updated > 0 {
+		if _, err := tx.Exec(`INSERT INTO submission_papers(snapshot_key,paper_json,updated_at) VALUES(?,?,?) ON CONFLICT(snapshot_key) DO NOTHING`, snapshotKey, paperJSON, now); err != nil {
+			return IngestResult{}, err
 		}
 	}
 

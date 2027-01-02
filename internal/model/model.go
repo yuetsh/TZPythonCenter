@@ -43,32 +43,35 @@ type ReportQuestion struct {
 
 // ReportPaper 是一份试卷的题目快照（不含测试用例等判分细节）。
 type ReportPaper struct {
+	Version         string           `json:"version,omitempty"`
 	MultiplePartial bool             `json:"multiple_partial"`
 	Questions       []ReportQuestion `json:"questions"`
 }
 
 type ReportRecord struct {
-	ClientUUID  string                     `json:"client_uuid"`
-	Revision    int                        `json:"revision"`
-	ExamNo      string                     `json:"exam_no"`
-	School      string                     `json:"school,omitempty"`
-	Name        string                     `json:"name"`
-	ClassName   string                     `json:"class_name"`
-	RoomID      string                     `json:"room_id"`
-	SessionID   string                     `json:"session_id,omitempty"`
-	SessionName string                     `json:"session_name,omitempty"`
-	ExamID      string                     `json:"exam_id"`
-	ExamTitle   string                     `json:"exam_title"`
-	SubmittedAt string                     `json:"submitted_at"`
-	UpdatedAt   string                     `json:"updated_at"`
-	IP          string                     `json:"ip"`
-	UA          string                     `json:"ua"`
-	Answers     map[string]json.RawMessage `json:"answers"`
-	Scores      []ReportScore              `json:"scores"`
-	TotalScore  float64                    `json:"total_score"`
+	ScoreVersion int                        `json:"score_version,omitempty"`
+	ClientUUID   string                     `json:"client_uuid"`
+	Revision     int                        `json:"revision"`
+	ExamNo       string                     `json:"exam_no"`
+	School       string                     `json:"school,omitempty"`
+	Name         string                     `json:"name"`
+	ClassName    string                     `json:"class_name"`
+	RoomID       string                     `json:"room_id"`
+	SessionID    string                     `json:"session_id,omitempty"`
+	SessionName  string                     `json:"session_name,omitempty"`
+	ExamID       string                     `json:"exam_id"`
+	ExamTitle    string                     `json:"exam_title"`
+	SubmittedAt  string                     `json:"submitted_at"`
+	UpdatedAt    string                     `json:"updated_at"`
+	IP           string                     `json:"ip"`
+	UA           string                     `json:"ua"`
+	Answers      map[string]json.RawMessage `json:"answers"`
+	Scores       []ReportScore              `json:"scores"`
+	TotalScore   float64                    `json:"total_score"`
 }
 
 type ReportBatch struct {
+	PaperVersion    string           `json:"paper_version,omitempty"`
 	RoomID          string           `json:"room_id"`
 	School          string           `json:"school,omitempty"`
 	RoomName        string           `json:"room_name,omitempty"`
