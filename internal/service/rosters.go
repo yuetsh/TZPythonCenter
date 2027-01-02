@@ -111,6 +111,41 @@ func validateRosterPayload(kind, filename string, data []byte) (string, string, 
 	return kind, label, filename, nil
 }
 
+// validateUploadedRosterEntries 把上传文件中的原始条目规范化为当前名单可入库的数据。
+// 解析失败返回 400；逐行校验姓名、考号、学校归属和同名单内考号唯一性。
+func validateUploadedRosterEntries(kind, rosterSchool string, entries []RosterEntry) ([]RosterEntry, error) {
+	rosterSchool = strings.TrimSpace(rosterSchool)
+	out := make([]RosterEntry, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for i, raw := range entries {
+		row := i + 1
+		school := strings.TrimSpace(raw.School)
+		if kind == RosterKindStudent {
+			if school == "" {
+				school = rosterSchool
+			}
+			if school != rosterSchool {
+				return nil, badRequest(fmt.Sprintf("第 %d 行学校「%s」与名单所属学校「%s」不一致", row, school, rosterSchool))
+			}
+		} else if school == "" {
+			return nil, badRequest(fmt.Sprintf("第 %d 行缺少学校", row))
+		}
+		e, err := normalizeRosterEntryFields(kind, school, raw.ClassName, raw.Name, raw.ExamNo, raw.RoomID)
+		if err != nil {
+			return nil, badRequest(fmt.Sprintf("第 %d 行：%v", row, err))
+		}
+		if seen[e.ExamNo] {
+			return nil, badRequest(fmt.Sprintf("第 %d 行准考证号重复：%s", row, e.ExamNo))
+		}
+		seen[e.ExamNo] = true
+		out = append(out, e)
+	}
+	if len(out) == 0 {
+		return nil, badRequest("名单中没有有效数据")
+	}
+	return out, nil
+}
+
 func newRoster(school, kind, filename string, data []byte) Roster {
 	now := nowStr()
 	return Roster{
@@ -152,6 +187,14 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 	if err != nil {
 		return Roster{}, err
 	}
+	entries, perr := parseRosterEntries(filename, data)
+	if perr != nil {
+		return Roster{}, badRequest(label + "解析失败：" + perr.Error())
+	}
+	entries, err = validateUploadedRosterEntries(kind, school, entries)
+	if err != nil {
+		return Roster{}, err
+	}
 	r := newRoster(school, kind, filename, data)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -162,15 +205,10 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, data, r.CreatedAt, r.UpdatedAt); err != nil {
 		return Roster{}, err
 	}
-	entries, perr := parseRosterEntries(r.Filename, data)
-	if perr != nil {
-		s.logf("名单解析失败，已跳过 [%s] %s: %v", school, r.Filename, perr)
-	} else {
-		now := r.CreatedAt
-		for _, e := range entries {
-			if err := insertRosterEntryTx(tx, r.ID, r.Kind, r.School, e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID, now); err != nil {
-				return Roster{}, err
-			}
+	now := r.CreatedAt
+	for _, e := range entries {
+		if err := insertRosterEntryTx(tx, r.ID, r.Kind, r.School, e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID, now); err != nil {
+			return Roster{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

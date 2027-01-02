@@ -295,6 +295,36 @@ func TestRosterLibrary(t *testing.T) {
 	}
 }
 
+func TestRosterUploadRejectsInvalidEntries(t *testing.T) {
+	env := setup(t)
+	env.login()
+	env.createSchool("椒江二职")
+	env.createSchool("临海职校")
+	cases := []struct {
+		name string
+		kind string
+		body string
+	}{
+		{"只有表头", "student", "准考证号,姓名\n"},
+		{"学生没有考号", "student", "姓名,班级\n张三,计算机1班\n"},
+		{"学生没有姓名", "student", "准考证号,班级\nS001,计算机1班\n"},
+		{"学生考号重复", "student", "准考证号,姓名\nS001,张三\nS001,李四\n"},
+		{"学生跨校", "student", "学校,准考证号,姓名\n临海职校,S001,张三\n"},
+		{"教师缺少学校", "teacher", "姓名,班级\n王老师,教师\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			school := "椒江二职"
+			if tc.kind == "teacher" {
+				school = ""
+			}
+			if st, out := env.uploadRoster(school, tc.kind, "名单.csv", []byte(tc.body)); st != http.StatusBadRequest {
+				t.Fatalf("upload status=%d out=%v, want 400", st, out)
+			}
+		})
+	}
+}
+
 func TestTeacherRosterGlobal(t *testing.T) {
 	env := setup(t)
 	env.login()
