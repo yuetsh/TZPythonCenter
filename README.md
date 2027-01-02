@@ -108,7 +108,8 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 - 机房绑定接口（公开，供教师机一次性绑定）：
   - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人（教师机管理员姓名）。机房空闲时直接绑定：轮换令牌并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被绑定时返回 409 拒绝（提示当前绑定人，需管理员先解除绑定）。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
   - `POST /api/rooms/unbind`：`{room_id, token}`，教师机退出登录或删除所有数据时凭当前机房令牌解除绑定；验证通过后轮换令牌并作废绑定记录。
-  - 管理端（需管理员会话）：`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
+  - 管理端（需管理员会话）：`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌；原教师机需退出登录后重新绑定）。
+- 按当前产品约定，机房目录与绑定接口保持公开，不提供绑定码或管理员审批；绑定请求会记录申请人、机器名与来源 IP，管理台可查看并解除。
 
 请求体（与教师机 `ReportBatch` 一致）：
 

@@ -224,7 +224,7 @@ async function load() {
 }
 
 async function unbindRoom(t: any) {
-  if (!(await fb.confirm(`解除机房「${tokenRoomName(t)}」的绑定？原教师机将无法继续使用数据中心功能，需删除所有数据后重新初始化并绑定。`))) return
+  if (!(await fb.confirm(`解除机房「${tokenRoomName(t)}」的绑定？解除后原教师机令牌立即失效，原教师机需退出登录后重新绑定。`))) return
   try {
     await adminApi('POST', `/api/admin/tokens/${t.id}/unbind`)
     fb.ok('已解除绑定')
