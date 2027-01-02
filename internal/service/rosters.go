@@ -201,7 +201,7 @@ func (s *Service) CreateRoster(school, kind, filename string, data []byte) (Rost
 		return Roster{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at, entries_synced) VALUES(?,?,?,?,?,?,?,?,?,1)`,
+	if _, err := tx.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, data, r.CreatedAt, r.UpdatedAt); err != nil {
 		return Roster{}, err
 	}

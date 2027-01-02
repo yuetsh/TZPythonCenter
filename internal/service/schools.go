@@ -74,11 +74,6 @@ func (s *Service) RenameSchool(oldRaw, newRaw string) (School, error) {
 	if err != nil {
 		return School{}, err
 	}
-	if newName != oldName {
-		if err := s.ensureRosterEntries(); err != nil {
-			return School{}, err
-		}
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return School{}, err

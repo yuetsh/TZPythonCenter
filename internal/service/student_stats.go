@@ -32,9 +32,6 @@ type rosterStudent struct {
 
 // loadRosterStudents 返回名单库中的全部学生记录（学校缺失时用名单归属学校补齐）。
 func (s *Service) loadRosterStudents() ([]rosterStudent, error) {
-	if err := s.ensureRosterEntries(); err != nil {
-		return nil, err
-	}
 	rows, err := s.db.Query(`SELECT e.school, e.class_name, e.name, e.exam_no, r.school
 		FROM roster_entries e JOIN rosters r ON r.id = e.roster_id WHERE r.kind<>?`, RosterKindTeacher)
 	if err != nil {

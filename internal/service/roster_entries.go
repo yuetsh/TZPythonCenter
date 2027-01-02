@@ -64,61 +64,6 @@ func insertRosterEntryTx(tx *sql.Tx, rosterID, kind, rosterSchool, school, class
 	return err
 }
 
-// ensureRosterEntries 为尚未同步条目表的旧名单解析文件内容并写入 roster_entries。
-func (s *Service) ensureRosterEntries() error {
-	rows, err := s.db.Query(`SELECT id, school, kind, filename, content FROM rosters WHERE entries_synced=0`)
-	if err != nil {
-		return err
-	}
-	type pending struct {
-		id, school, kind, filename string
-		content                    []byte
-	}
-	var list []pending
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.id, &p.school, &p.kind, &p.filename, &p.content); err != nil {
-			rows.Close()
-			return err
-		}
-		list = append(list, p)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, p := range list {
-		if err := s.syncRosterEntries(p.id, p.school, p.kind, p.filename, p.content); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Service) syncRosterEntries(rosterID, rosterSchool, kind, filename string, content []byte) error {
-	entries, perr := parseRosterEntries(filename, content)
-	if perr != nil {
-		s.logf("名单解析失败，已跳过 [%s] %s: %v", rosterSchool, filename, perr)
-		entries = nil
-	}
-	now := nowStr()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, e := range entries {
-		if err := insertRosterEntryTx(tx, rosterID, kind, rosterSchool, e.School, e.ClassName, e.Name, e.ExamNo, e.RoomID, now); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(`UPDATE rosters SET entries_synced=1 WHERE id=?`, rosterID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // ListRosterEntries 返回名单库中的全部结构化条目。
 // school/kind 为空时不限制（教师名单为全局共享，不受 school 过滤）；q 非空时按学校、班级、姓名、准考证号、机房模糊匹配。
 func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, error) {
@@ -129,9 +74,6 @@ func (s *Service) ListRosterEntries(school, kind, q string) ([]RosterEntry, erro
 		if kind, err = NormalizeRosterKind(kind); err != nil {
 			return nil, err
 		}
-	}
-	if err := s.ensureRosterEntries(); err != nil {
-		return nil, err
 	}
 	sqlStr := `SELECT e.id, e.roster_id, e.school, e.class_name, e.name, e.exam_no, e.room_id, r.school, r.kind
 		FROM roster_entries e JOIN rosters r ON r.id = e.roster_id`
@@ -223,7 +165,7 @@ func (s *Service) targetRosterForEntry(kind, school string) (rosterID, rosterSch
 	}
 	content := []byte("\xEF\xBB\xBF学校,班级,姓名,准考证号,机房\n")
 	r := newRoster(rosterSchool, kind, filename, content)
-	if _, err := s.db.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at, entries_synced) VALUES(?,?,?,?,?,?,?,?,?,1)`,
+	if _, err := s.db.Exec(`INSERT INTO rosters(id, school, kind, title, filename, size, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.School, r.Kind, r.Title, r.Filename, r.Size, content, r.CreatedAt, r.UpdatedAt); err != nil {
 		return "", "", err
 	}
@@ -278,9 +220,6 @@ func (s *Service) CreateRosterEntry(in RosterEntryInput) (RosterEntry, error) {
 	if err != nil {
 		return RosterEntry{}, err
 	}
-	if err := s.ensureRosterEntries(); err != nil {
-		return RosterEntry{}, err
-	}
 	school := strings.TrimSpace(in.School)
 	if school == "" {
 		if kind == RosterKindTeacher {
@@ -332,9 +271,6 @@ func (s *Service) CreateRosterEntry(in RosterEntryInput) (RosterEntry, error) {
 
 // UpdateRosterEntry 修改一条学生/教师记录，并同步重写对应名单文件。
 func (s *Service) UpdateRosterEntry(id int64, in RosterEntryInput) (RosterEntry, error) {
-	if err := s.ensureRosterEntries(); err != nil {
-		return RosterEntry{}, err
-	}
 	var rosterID, existingSchool, kind, rosterSchool string
 	err := s.db.QueryRow(`SELECT e.roster_id, e.school, r.kind, r.school FROM roster_entries e JOIN rosters r ON r.id = e.roster_id WHERE e.id=?`, id).
 		Scan(&rosterID, &existingSchool, &kind, &rosterSchool)
@@ -395,9 +331,6 @@ func (s *Service) DeleteRosterEntry(id int64) error {
 
 // DeleteRosterEntries 批量删除学生/教师记录，并同步重写受影响的名单文件，返回实际删除条数。
 func (s *Service) DeleteRosterEntries(ids []int64) (int64, error) {
-	if err := s.ensureRosterEntries(); err != nil {
-		return 0, err
-	}
 	seen := make(map[int64]struct{}, len(ids))
 	clean := make([]int64, 0, len(ids))
 	for _, id := range ids {
@@ -559,9 +492,6 @@ func (s *Service) rebuildRosterContent(rosterID string) error {
 // rosterCounts 统计名单库中的学生数、教师数和班级数（按「学校+班级」去重，忽略空班级）。
 // 学生名单按条目累计；教师名单为全局共享，所有教师记录计入教师数。
 func (s *Service) rosterCounts() (classes, students, teachers int, err error) {
-	if err := s.ensureRosterEntries(); err != nil {
-		return 0, 0, 0, err
-	}
 	rows, err := s.db.Query(`SELECT e.school, e.class_name, r.school, r.kind
 		FROM roster_entries e JOIN rosters r ON r.id = e.roster_id`)
 	if err != nil {

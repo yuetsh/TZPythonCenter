@@ -62,32 +62,6 @@
           </div>
         </div>
 
-        <div v-for="o in filteredOrphans" :key="'orphan-' + o.school" class="school-card orphan">
-          <div class="school-head">
-            <div class="school-avatar warn">!</div>
-            <div class="school-title">
-              <div class="school-name">{{ o.school || '未归属学校' }}</div>
-              <div class="school-sub">未在学校列表中登记 · {{ o.rooms.length }} 个机房</div>
-            </div>
-          </div>
-          <div class="school-body">
-            <div class="room-chips">
-              <div v-for="t in o.rooms" :key="t.id" class="room-chip" :class="{ bound: t.bound }" :title="roomBindTitle(t)">
-                <span class="bind-dot" :class="t.bound ? 'ok' : 'off'"></span>
-                <span class="room-chip-name">{{ tokenRoomName(t) }}</span>
-                <button v-if="t.bound" class="icon-btn" type="button" title="解除绑定" aria-label="解除绑定" @click="unbindRoom(t)">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.84 12.25l1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71" /><path d="M5.17 11.75l-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71" /><line x1="8" y1="2" x2="8" y2="5" /><line x1="2" y1="8" x2="5" y2="8" /><line x1="16" y1="19" x2="16" y2="22" /><line x1="19" y1="16" x2="22" y2="16" /></svg>
-                </button>
-                <button class="icon-btn" type="button" title="编辑机房" aria-label="编辑机房" @click="openRoomEdit(t)">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                </button>
-                <button class="icon-btn danger" type="button" title="删除机房" aria-label="删除机房" @click="removeRoom(t)">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -176,18 +150,6 @@ function roomsOf(school: string) {
   return tokens.value.filter((t) => (t.school || '') === school).sort(roomSort)
 }
 
-const orphans = computed(() => {
-  const known = new Set(schools.value.map((s) => s.name))
-  const map = new Map<string, any[]>()
-  for (const t of tokens.value) {
-    const sch = t.school || ''
-    if (known.has(sch)) continue
-    if (!map.has(sch)) map.set(sch, [])
-    map.get(sch)!.push(t)
-  }
-  return [...map.entries()].map(([school, rooms]) => ({ school, rooms: [...rooms].sort(roomSort) }))
-})
-
 const query = computed(() => filterText.value.trim().toLowerCase())
 
 const filteredSchools = computed(() => {
@@ -195,14 +157,6 @@ const filteredSchools = computed(() => {
   if (!q) return schools.value
   return schools.value.filter(
     (sc) => sc.name.toLowerCase().includes(q) || roomsOf(sc.name).some((t) => tokenRoomName(t).toLowerCase().includes(q)),
-  )
-})
-
-const filteredOrphans = computed(() => {
-  const q = query.value
-  if (!q) return orphans.value
-  return orphans.value.filter(
-    (o) => (o.school || '').toLowerCase().includes(q) || o.rooms.some((t) => tokenRoomName(t).toLowerCase().includes(q)),
   )
 })
 
@@ -364,7 +318,6 @@ onMounted(load)
   border-color: #c7d2e4;
   box-shadow: 0 6px 20px rgba(15, 23, 42, .06);
 }
-.school-card.orphan { border-style: dashed; }
 .school-head {
   display: flex;
   align-items: flex-start;

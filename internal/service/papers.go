@@ -135,8 +135,8 @@ func (s *Service) CreatePaper(filename string, data []byte) (Paper, error) {
 		return Paper{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,?,0,?)`,
-		doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
+	if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,0,?)`,
+		doc.ID, doc.Title, doc.Filename, doc.Size, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
 		return Paper{}, err
 	}
 	for _, img := range parsed.Images {
@@ -160,11 +160,6 @@ func (s *Service) ListPapers() ([]Paper, error) {
 		return nil, err
 	}
 	var list []Paper
-	type legacy struct {
-		idx int
-		id  string
-	}
-	var legacyIDs []legacy
 	for rows.Next() {
 		var p Paper
 		var paperJSON string
@@ -179,8 +174,6 @@ func (s *Service) ListPapers() ([]Paper, error) {
 			if paper, perr := model.ParsePaper(paperJSON); perr == nil {
 				p.countQuestions(paper.Questions)
 			}
-		} else {
-			legacyIDs = append(legacyIDs, legacy{idx: len(list), id: p.ID})
 		}
 		list = append(list, p)
 	}
@@ -189,13 +182,6 @@ func (s *Service) ListPapers() ([]Paper, error) {
 		return nil, err
 	}
 	rows.Close()
-	for _, lg := range legacyIDs {
-		doc, err := s.ensurePaperDoc(lg.id)
-		if err != nil {
-			continue
-		}
-		list[lg.idx] = doc.Paper
-	}
 	if list == nil {
 		list = make([]Paper, 0)
 	}
@@ -293,10 +279,9 @@ func (s *Service) GetPaperDoc(id string) (*PaperDoc, error) {
 func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 	var doc PaperDoc
 	var paperJSON string
-	var content []byte
 	var public, answersReleased int
-	err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, status, pulled_at, paper_json, content FROM papers WHERE id=?`, id).
-		Scan(&doc.ID, &doc.Title, &doc.Filename, &doc.Size, &doc.DurationMin, &doc.CreatedAt, &doc.UpdatedAt, &public, &answersReleased, &doc.Status, &doc.PulledAt, &paperJSON, &content)
+	err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, status, pulled_at, paper_json FROM papers WHERE id=?`, id).
+		Scan(&doc.ID, &doc.Title, &doc.Filename, &doc.Size, &doc.DurationMin, &doc.CreatedAt, &doc.UpdatedAt, &public, &answersReleased, &doc.Status, &doc.PulledAt, &paperJSON)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notFound("试卷不存在或已被删除")
@@ -305,49 +290,6 @@ func (s *Service) ensurePaperDoc(id string) (*PaperDoc, error) {
 	}
 	doc.Public = public == 1
 	doc.AnswersReleased = answersReleased == 1
-	if paperJSON == "" {
-		// 旧版试卷只保存上传的原始文件，这里解析为结构化文档并写回
-		parsed, perr := parsePaperFile(id, doc.Filename, content)
-		if perr != nil {
-			return nil, badRequest("试卷内容解析失败：" + perr.Error())
-		}
-		doc.DurationMin = parsed.DurationMin
-		doc.MultiplePartial = parsed.Paper.MultiplePartial
-		doc.Questions = parsed.Paper.Questions
-		doc.countQuestions(doc.Questions)
-		fileData, outName, berr := buildPaperFile(&doc, parsed.Images, true)
-		if berr != nil {
-			return nil, berr
-		}
-		doc.Filename = outName
-		doc.Size = int64(len(fileData))
-		marshaled, merr := json.Marshal(parsed.Paper)
-		if merr != nil {
-			return nil, merr
-		}
-		tx, txerr := s.db.Begin()
-		if txerr != nil {
-			return nil, txerr
-		}
-		defer tx.Rollback()
-		if _, err := tx.Exec(`UPDATE papers SET filename=?, size=?, content=?, paper_json=?, duration_min=? WHERE id=?`,
-			doc.Filename, doc.Size, fileData, string(marshaled), doc.DurationMin, id); err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(`DELETE FROM paper_images WHERE paper_id=?`, id); err != nil {
-			return nil, err
-		}
-		for _, img := range parsed.Images {
-			if _, err := tx.Exec(`INSERT INTO paper_images(paper_id, name, mime, data, created_at) VALUES(?,?,?,?,?)`,
-				id, img.Name, img.Mime, img.Data, doc.CreatedAt); err != nil {
-				return nil, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		return &doc, nil
-	}
 	paper, err := model.ParsePaper(paperJSON)
 	if err != nil {
 		return nil, err
@@ -533,13 +475,13 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 	}
 	defer tx.Rollback()
 	if isNew {
-		if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, content, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,?,0,?)`,
-			doc.ID, doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
+		if _, err := tx.Exec(`INSERT INTO papers(id, title, filename, size, paper_json, duration_min, created_at, updated_at, public, status) VALUES(?,?,?,?,?,?,?,?,0,?)`,
+			doc.ID, doc.Title, doc.Filename, doc.Size, string(paperJSON), doc.DurationMin, doc.CreatedAt, doc.UpdatedAt, doc.Status); err != nil {
 			return nil, err
 		}
 	} else {
-		res, err := tx.Exec(`UPDATE papers SET title=?, filename=?, size=?, content=?, paper_json=?, duration_min=?, updated_at=? WHERE id=? AND status=?`,
-			doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.UpdatedAt, doc.ID, paperStatusDraft)
+		res, err := tx.Exec(`UPDATE papers SET title=?, filename=?, size=?, paper_json=?, duration_min=?, updated_at=? WHERE id=? AND status=?`,
+			doc.Title, doc.Filename, doc.Size, string(paperJSON), doc.DurationMin, doc.UpdatedAt, doc.ID, paperStatusDraft)
 		if err != nil {
 			return nil, err
 		}

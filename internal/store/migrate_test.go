@@ -171,6 +171,18 @@ func TestMigrationsDropLegacyBindingFields(t *testing.T) {
 	if tokenCols["enabled"] {
 		t.Fatal("report_tokens.enabled should be removed")
 	}
+	for _, table := range []string{"submissions", "report_batches"} {
+		cols := columns(`SELECT name FROM pragma_table_info('` + table + `')`)
+		if cols["teacher_name"] {
+			t.Fatalf("%s.teacher_name should be removed", table)
+		}
+	}
+	if columns(`SELECT name FROM pragma_table_info('papers')`)["content"] {
+		t.Fatal("papers.content should be removed")
+	}
+	if columns(`SELECT name FROM pragma_table_info('rosters')`)["entries_synced"] {
+		t.Fatal("rosters.entries_synced should be removed")
+	}
 }
 
 func TestMigrateLegacySubmissionSnapshot(t *testing.T) {
