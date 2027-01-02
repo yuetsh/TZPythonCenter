@@ -452,11 +452,10 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 		id = auth.RandomToken(12)
 	} else {
 		var paperJSON string
-		var public, answersReleased int
-		err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, answers_released, paper_json FROM papers WHERE id=?`, id).
-			Scan(&existing.ID, &existing.Title, &existing.Filename, &existing.Size, &existing.DurationMin, &existing.CreatedAt, &existing.UpdatedAt, &public, &answersReleased, &paperJSON)
+		var public int
+		err := s.db.QueryRow(`SELECT id, title, filename, size, duration_min, created_at, updated_at, public, paper_json FROM papers WHERE id=?`, id).
+			Scan(&existing.ID, &existing.Title, &existing.Filename, &existing.Size, &existing.DurationMin, &existing.CreatedAt, &existing.UpdatedAt, &public, &paperJSON)
 		existing.Public = public == 1
-		existing.AnswersReleased = answersReleased == 1
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, notFound("试卷不存在或已被删除")
@@ -512,7 +511,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 		doc.Filename = sanitizePaperFilename(in.Title + ".json")
 	} else {
 		doc.Public = existing.Public
-		doc.AnswersReleased = existing.AnswersReleased
+		doc.AnswersReleased = false
 	}
 	doc.Version = paperContentVersion(string(paperJSON))
 	doc.countQuestions(doc.Questions)
@@ -541,7 +540,18 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 			return nil, err
 		}
 	} else {
-		if _, err := tx.Exec(`UPDATE papers SET title=?, filename=?, size=?, content=?, paper_json=?, duration_min=?, updated_at=? WHERE id=?`,
+		// 在同一事务中归档实际被覆盖的版本，避免并发编辑遗漏中间版本。
+		var previous string
+		if err := tx.QueryRow(`SELECT paper_json FROM papers WHERE id=?`, doc.ID).Scan(&previous); err != nil {
+			return nil, err
+		}
+		if previous != "" {
+			if _, err := tx.Exec(`INSERT INTO paper_versions(paper_id, version, updated_at, paper_json, content)
+                SELECT id, ?, updated_at, paper_json, content FROM papers WHERE id=?`, paperContentVersion(previous), doc.ID); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE papers SET answers_released=0, title=?, filename=?, size=?, content=?, paper_json=?, duration_min=?, updated_at=? WHERE id=?`,
 			doc.Title, doc.Filename, doc.Size, fileData, string(paperJSON), doc.DurationMin, doc.UpdatedAt, doc.ID); err != nil {
 			return nil, err
 		}
@@ -563,7 +573,7 @@ func (s *Service) SavePaperDoc(in PaperDocInput) (*PaperDoc, error) {
 }
 
 // GetPaperFile 生成试卷下载文件（无图片为 .json，有图片为含 images/ 的 .zip）。
-// includeAnswers=false 用于公开下载给教师机：文件不包含正确答案。
+// includeAnswers=false 用于教师机下载，移除答案和判题数据。
 func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, string, error) {
 	doc, err := s.GetPaperDoc(id)
 	if err != nil {
@@ -575,6 +585,17 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 	images, err := s.loadPaperImages(doc.ID)
 	if err != nil {
 		return Paper{}, nil, "", err
+	}
+	// 两次读取之间可能发生编辑。只打包与题干同一版本的图片。
+	var stamp string
+	if err := s.db.QueryRow("SELECT updated_at FROM papers WHERE id=?", doc.ID).Scan(&stamp); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Paper{}, nil, "", notFound("试卷已删除")
+		}
+		return Paper{}, nil, "", err
+	}
+	if stamp != doc.UpdatedAt {
+		return Paper{}, nil, "", badRequest("下载期间试卷已更新，请重新拉取")
 	}
 	data, filename, err := buildPaperFile(doc, images, includeAnswers)
 	if err != nil {
@@ -588,12 +609,14 @@ func (s *Service) GetPaperFile(id string, includeAnswers bool) (Paper, []byte, s
 
 // PaperAnswerItem 是试卷单题的答案信息，供教师机考后获取用于判分。
 type PaperAnswerItem struct {
+	RunInput  string            `json:"run_input,omitempty"`
 	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
 	Answer    json.RawMessage   `json:"answer,omitempty"`
 	Blanks    []model.BlankSpec `json:"blanks,omitempty"`
 	Reference string            `json:"reference,omitempty"`
+	TestCases []model.TestCase  `json:"test_cases,omitempty"`
 }
 
 // PaperAnswers 是一份试卷的答案集合。
@@ -606,6 +629,14 @@ type PaperAnswers struct {
 
 // GetPaperAnswers 返回试卷各题的正确答案/参考答案（仅限凭上报令牌的教师机在考后获取）。
 func (s *Service) GetPaperAnswers(id string) (*PaperAnswers, error) {
+	return s.PaperAnswersForVersion(id, "", "")
+}
+
+// 发布开关由中心统一控制，历史版本仅允许精确查询。
+func (s *Service) PaperAnswersForVersion(id, version, updatedAt string) (*PaperAnswers, error) {
+	if (version == "") != (updatedAt == "") {
+		return nil, badRequest("需同时指定试卷版本和更新时间")
+	}
 	doc, err := s.GetPaperDoc(id)
 	if err != nil {
 		return nil, err
@@ -613,14 +644,34 @@ func (s *Service) GetPaperAnswers(id string) (*PaperAnswers, error) {
 	if !doc.AnswersReleased {
 		return nil, forbidden("数据中心尚未发布该试卷的答案")
 	}
+	if version != "" && (doc.Version != version || doc.UpdatedAt != updatedAt) {
+		var raw string
+		err = s.db.QueryRow(`SELECT paper_json FROM paper_versions WHERE paper_id=? AND version=? AND updated_at=?`, doc.ID, version, updatedAt).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, forbidden("未找到场次原卷，请联系考务组核对历史版本")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if paperContentVersion(raw) != version {
+			return nil, forbidden("历史试卷版本异常")
+		}
+		paper, err := model.ParsePaper(raw)
+		if err != nil {
+			return nil, err
+		}
+		doc.Version, doc.UpdatedAt, doc.Questions = version, updatedAt, paper.Questions
+	}
 	out := &PaperAnswers{PaperID: doc.ID, UpdatedAt: doc.UpdatedAt, Version: doc.Version, Questions: make([]PaperAnswerItem, 0, len(doc.Questions))}
 	for _, q := range doc.Questions {
 		item := PaperAnswerItem{ID: q.ID, Type: q.Type, Scoring: q.Scoring}
 		switch q.Type {
 		case "program":
 			item.Reference = q.Reference
+			item.TestCases = q.TestCases
 		case "blank":
 			item.Blanks = q.Blanks
+			item.RunInput = q.RunInput
 		default:
 			item.Answer = q.Answer
 		}

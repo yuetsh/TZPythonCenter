@@ -8,6 +8,7 @@
           <n-button type="primary" :disabled="saving" :loading="saving" @click="savePaper">{{ saving ? '保存中…' : '保存试卷' }}</n-button>
         </div>
       </div>
+      <div v-if="form.id" class="form-hint">保存将生成新版本并关闭答案发布。已有场次继续使用原卷。</div>
       <div v-if="loading" class="empty">加载中…</div>
       <template v-else>
         <n-alert v-if="editError" type="error" :bordered="false" style="margin-bottom: 12px">{{ editError }}</n-alert>
@@ -467,8 +468,8 @@ async function savePaper() {
       changes.push(`第 ${i + 1} 题${label}`)
     })
     if (changes.length) {
-      const msg = `${changes.join('、')}。保存后试卷满分为 ${totalScore.value} 分。此调整适用于使用本卷的所有场次，包括已交卷的学生。请通知各机房同步试卷、重新判分并上报。`
-      if (!(await fb.confirm(msg, '确认统一调整争议题？'))) return
+      const msg = `${changes.join('、')}。保存后试卷满分为 ${totalScore.value} 分。调整只对新版生效。已安排的场次继续使用原卷和原计分规则。`
+      if (!(await fb.confirm(msg, '确认保存新版计分规则？'))) return
     }
     const doc = await adminApi<any>('POST', '/api/admin/papers/save', payload)
     emit('saved', doc)

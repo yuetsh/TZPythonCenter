@@ -744,6 +744,8 @@ func stripPaperAnswers(p *model.Paper) *model.Paper {
 	for i, q := range p.Questions {
 		nq := q
 		nq.Answer = nil
+		nq.TestCases = nil
+		nq.RunInput = ""
 		nq.Reference = ""
 		if len(q.Blanks) > 0 {
 			nq.Blanks = make([]model.BlankSpec, len(q.Blanks))

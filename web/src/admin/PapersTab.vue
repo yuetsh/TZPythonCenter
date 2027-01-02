@@ -34,7 +34,7 @@
                 <td class="wrap-cell">
                   <strong>{{ p.title }}</strong>
                   <div v-if="p.full_credit_count || p.void_count" class="form-hint">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
-                  <div class="muted mono" style="font-size: 12px">{{ p.id }}</div>
+                  <div class="muted mono" style="font-size: 12px">{{ p.id }} · 版本 {{ p.version }}</div>
                 </td>
                 <td class="nowrap">
                   <n-switch :value="!!p.public" :loading="!!publicPending[p.id]" size="small" @update:value="(v: boolean) => togglePublic(p, v)" />
@@ -199,6 +199,7 @@ async function togglePublic(p: any, value: boolean) {
 
 async function toggleReleased(p: any, value: boolean) {
   if (releasePending.value[p.id]) return
+  if (value && !(await fb.confirm('发布后，各机房可按版本获取本卷及历史版本的答案和隐藏用例。请确认所有相关场次均已收卷。', '确认发布答案？'))) return
   releasePending.value[p.id] = true
   const prev = p.answers_released
   p.answers_released = value
@@ -214,7 +215,7 @@ async function toggleReleased(p: any, value: boolean) {
 }
 
 async function remove(p: any) {
-  if (!(await fb.confirm('删除后教师机将无法从数据中心拉取该试卷，确定删除？'))) return
+  if (!(await fb.confirm('删除会同时移除历史版本，未判分的旧场次将无法获取答案。确定删除？'))) return
   try {
     await adminApi('DELETE', '/api/admin/papers/' + encodeURIComponent(p.id))
     fb.ok('已删除')

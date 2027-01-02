@@ -11,9 +11,15 @@ import (
 	"tzpythoncenter/internal/service"
 )
 
-// ---------- 公开试卷库接口（供教师机拉取） ----------
+// ---------- 机房试卷库接口（供教师机拉取） ----------
 
 func (s *Server) publicPapers(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+
 	list, err := s.svc.ListPublicPapers()
 	if err != nil {
 		s.internalError(w, err)
@@ -22,8 +28,14 @@ func (s *Server) publicPapers(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{"papers": list})
 }
 
-// publicPaperDownload 公开下载给教师机：不包含正确答案。
+// publicPaperDownload 下载教师机版，剔除标准答案和隐藏用例。
 func (s *Server) publicPaperDownload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+
 	s.paperDownload(w, r, false)
 }
 
@@ -60,11 +72,13 @@ func (s *Server) paperDownload(w http.ResponseWriter, r *http.Request, includeAn
 
 // publicPaperAnswers 供教师机考后凭上报令牌获取试卷答案用于本地判分。
 func (s *Server) publicPaperAnswers(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
 	if _, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), "", nil); err != nil {
 		s.respondErr(w, err)
 		return
 	}
-	answers, err := s.svc.GetPaperAnswers(chi.URLParam(r, "id"))
+	answers, err := s.svc.PaperAnswersForVersion(chi.URLParam(r, "id"), r.URL.Query().Get("version"), r.URL.Query().Get("updated_at"))
 	if err != nil {
 		s.respondErr(w, err)
 		return

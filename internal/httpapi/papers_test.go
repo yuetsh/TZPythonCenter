@@ -94,7 +94,7 @@ func TestPaperLibrary(t *testing.T) {
 	}
 
 	// 公开列表可按教师机约定读取
-	resp, err := http.Get(env.srv.URL + "/api/papers")
+	resp, err := env.teacherGet(env.srv.URL + "/api/papers")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestPaperLibrary(t *testing.T) {
 	}
 
 	// 公开下载返回规范化后的试卷 JSON
-	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestPaperLibrary(t *testing.T) {
 	if st, out := env.adminJSON("DELETE", "/api/admin/papers/"+paperID, nil); st != http.StatusOK {
 		t.Fatalf("delete status=%d out=%v", st, out)
 	}
-	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 	}
 
 	// 公开下载为包含图片的 zip
-	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestPaperDocCRUDAndImages(t *testing.T) {
 		t.Fatalf("old image status=%d, want 404", resp.StatusCode)
 	}
 	// 下载为 JSON
-	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,8 +410,8 @@ func TestPaperProgramTestCasesAndBlankRunFields(t *testing.T) {
 		t.Fatalf("save oj paper unexpected: %v", doc)
 	}
 
-	// 公开下载保留测试用例与运行输入，但不含参考答案/填空答案
-	resp, err := http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	// 考前下载不含判题数据
+	resp, err := env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,12 +421,12 @@ func TestPaperProgramTestCasesAndBlankRunFields(t *testing.T) {
 		t.Fatalf("download status=%d body=%s", resp.StatusCode, got)
 	}
 	text := string(got)
-	for _, want := range []string{`"test_cases"`, `"output": "7\n"`, `"output": "30\n"`, `"run_input": "4\n"`, `"time_limit_ms": 1500`} {
+	for _, want := range []string{`"time_limit_ms": 1500`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("download missing %q: %s", want, text)
 		}
 	}
-	for _, unwanted := range []string{`"reference"`, `a + 1`, `print(int(input())`} {
+	for _, unwanted := range []string{`"test_cases"`, `"run_input"`, `"output"`, `"reference"`, `a + 1`, `print(int(input())`} {
 		if strings.Contains(text, unwanted) {
 			t.Fatalf("download must not contain %q: %s", unwanted, text)
 		}
@@ -454,7 +454,7 @@ func TestPaperPublicSwitch(t *testing.T) {
 	}
 
 	publicCount := func() int {
-		resp, err := http.Get(env.srv.URL + "/api/papers")
+		resp, err := env.teacherGet(env.srv.URL + "/api/papers")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -479,7 +479,7 @@ func TestPaperPublicSwitch(t *testing.T) {
 	if got := publicCount(); got != 0 {
 		t.Fatalf("public list after disable count=%d, want 0", got)
 	}
-	resp, err := http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err := env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,7 @@ func TestPaperPublicSwitch(t *testing.T) {
 	if got := publicCount(); got != 1 {
 		t.Fatalf("public list after enable count=%d, want 1", got)
 	}
-	resp, err = http.Get(env.srv.URL + "/api/papers/" + paperID + "/download")
+	resp, err = env.teacherGet(env.srv.URL + "/api/papers/" + paperID + "/download")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,4 +588,105 @@ func TestDisputedQuestions(t *testing.T) {
 	if status != 200 || msg["data"].(map[string]any)["total_score"] != float64(15) {
 		t.Fatalf("restore: %v", msg)
 	}
+}
+
+func (e *testEnv) teacherGet(path string) (*http.Response, error) {
+	token, err := e.svc.CreateToken("", "", "test", "")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest("GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	return http.DefaultClient.Do(req)
+}
+
+func TestFrozenVersionAnswerRelease(t *testing.T) {
+	e := setup(t)
+	e.login()
+	questions := []map[string]any{
+		{"id": "q", "type": "judge", "score": 5, "stem": "1+1=2", "answer": true},
+		{"id": "p", "type": "program", "score": 20, "stem": "输出结果", "test_cases": []map[string]string{{"input": "private-in", "output": "private-out"}}},
+	}
+	payload := map[string]any{"title": "版本测试", "questions": questions, "duration_min": 30}
+	save := func() map[string]any {
+		t.Helper()
+		status, out := e.adminJSON("POST", "/api/admin/papers/save", payload)
+		if status != 200 {
+			t.Fatal(status, out)
+		}
+		return out["data"].(map[string]any)
+	}
+	original := save()
+	id := original["id"].(string)
+	base := e.srv.URL + "/api/papers/" + id
+	for _, path := range []string{e.srv.URL + "/api/papers", base + "/download", base + "/answers"} {
+		resp, err := http.Get(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 401 {
+			t.Errorf("unauthenticated status %d", resp.StatusCode)
+		}
+	}
+	resp, err := e.teacherGet(base + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 200 || bytes.Contains(body, []byte("private-")) || bytes.Contains(body, []byte(`"answer"`)) {
+		t.Fatalf("pre-exam %s %v", body, err)
+	}
+	version, at := resp.Header.Get("X-Paper-Version"), resp.Header.Get("X-Paper-Updated-At")
+	if version == "" || at == "" {
+		t.Fatal("missing download version")
+	}
+	if err = e.svc.SetPaperAnswersReleased(id, true); err != nil {
+		t.Fatal(err)
+	}
+	questions[0]["stem"] = "1+1=3"
+	questions[0]["answer"] = false
+	questions[0]["scoring"] = "void"
+	questions[1]["test_cases"] = []map[string]string{{"output": "new-case"}}
+	payload["id"] = id
+	revised := save()
+	if revised["answers_released"] != false || revised["version"] == version {
+		t.Fatal("editing must reset release and change version")
+	}
+	get := func(suffix string, want int) string {
+		t.Helper()
+		r, err := e.teacherGet(base + "/answers" + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		data, err := io.ReadAll(r.Body)
+		if err != nil || r.StatusCode != want {
+			t.Fatalf("status %d want %d %s %v", r.StatusCode, want, data, err)
+		}
+		return string(data)
+	}
+	query := "?version=" + version + "&updated_at=" + at
+	get(query, 403)
+	if err = e.svc.SetPaperAnswersReleased(id, true); err != nil {
+		t.Fatal(err)
+	}
+	old := get(query, 200)
+	if !strings.Contains(old, `"answer":true`) || !strings.Contains(old, "private-out") || strings.Contains(old, "new-case") || strings.Contains(old, "void") {
+		t.Fatalf("wrong historical paper %s", old)
+	}
+	latest := get("", 200)
+	if !strings.Contains(latest, `"answer":false`) || !strings.Contains(latest, "new-case") || !strings.Contains(latest, "void") {
+		t.Fatal(latest)
+	}
+	get("?version="+version, 400)
+	get(query+"x", 403)
+	if err = e.svc.SetPaperAnswersReleased(id, false); err != nil {
+		t.Fatal(err)
+	}
+	get(query, 403)
 }
