@@ -42,23 +42,12 @@ func parseTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// newerIncoming 判断传入记录是否应覆盖已有记录：先比交卷版本，再比成绩版本。旧教师机兼容时间戳。
-func newerIncoming(rev, scoreVersion int, updated string, oldRev, oldScoreVersion int, oldUpdated string) bool {
+// newerIncoming 判断传入记录是否应覆盖已有记录：先比交卷版本，再比成绩版本。
+func newerIncoming(rev, scoreVersion, oldRev, oldScoreVersion int) bool {
 	if rev != oldRev {
 		return rev > oldRev
 	}
-	if oldScoreVersion > 0 {
-		return scoreVersion > oldScoreVersion
-	}
-	if scoreVersion > 0 && updated == oldUpdated {
-		return true
-	}
-	tu, oku := parseTime(updated)
-	to, oko := parseTime(oldUpdated)
-	if oku && oko {
-		return tu.After(to)
-	}
-	return strings.TrimSpace(updated) > strings.TrimSpace(oldUpdated)
+	return scoreVersion > oldScoreVersion
 }
 
 type Service struct {

@@ -307,10 +307,6 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 	if roomName == "" {
 		roomName = tok.Name
 	}
-	teacherName := strings.TrimSpace(batch.TeacherName)
-	if len(teacherName) > 64 {
-		teacherName = teacherName[:64]
-	}
 	if len(batch.Records) == 0 {
 		msg := "records 为空"
 		s.LogRejected(roomID, batch.ExamID, remoteIP, tok, msg)
@@ -367,10 +363,6 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		sessionID := strings.TrimSpace(rec.SessionID)
 		if sessionID == "" {
 			sessionID = strings.TrimSpace(batch.SessionID)
-		}
-		if sessionID == "" {
-			// 兼容旧版教师机：无场次信息时以 exam_id 作为场次键
-			sessionID = examID
 		}
 		sessionName := strings.TrimSpace(rec.SessionName)
 		if sessionName == "" {
@@ -439,11 +431,11 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		switch {
 		case err == sql.ErrNoRows:
 			if _, err := tx.Exec(`INSERT INTO submissions(
-				room_id, school, room_name, teacher_name, exam_id, session_id, session_name, exam_no, client_uuid, revision, name, class_name, exam_title,
+				room_id, school, room_name, exam_id, session_id, session_name, exam_no, client_uuid, revision, name, class_name, exam_title,
 				submitted_at, updated_at, ip, ua, answers_json, scores_json, total_score,
 				token_id, last_batch_id, first_received_at, last_received_at,score_version,snapshot_key
-			) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				c.roomID, c.school, roomName, teacherName, c.examID, c.sessionID, c.sessionName, c.examNo, rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
+			) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				c.roomID, c.school, roomName, c.examID, c.sessionID, c.sessionName, c.examNo, rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
 				tok.ID, batchID, now, now, rec.ScoreVersion, snapshotKey); err != nil {
 				return IngestResult{}, err
@@ -452,7 +444,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 		case err != nil:
 			return IngestResult{}, err
 		default:
-			if oldExam != c.examID || !newerIncoming(rec.Revision, rec.ScoreVersion, rec.UpdatedAt, oldRev, oldVersion, oldUpdated) {
+			if oldExam != c.examID || !newerIncoming(rec.Revision, rec.ScoreVersion, oldRev, oldVersion) {
 				if oldExam == c.examID && rec.Revision == oldRev && rec.ScoreVersion == oldVersion && rec.ClientUUID == oldUUID && matches && snapshotKey == oldSnapshot && rec.UpdatedAt == oldUpdated {
 					res.Duplicates++
 				}
@@ -462,11 +454,11 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 			if _, err := tx.Exec(`UPDATE submissions SET
 				client_uuid=?, revision=?, name=?, class_name=?, exam_title=?, session_name=?,
 				submitted_at=?, updated_at=?, ip=?, ua=?, answers_json=?, scores_json=?, total_score=?,
-				school=?, room_name=?, teacher_name=?, token_id=?, last_batch_id=?, last_received_at=?,score_version=?,snapshot_key=COALESCE(NULLIF(?,''),snapshot_key)
+				school=?, room_name=?, token_id=?, last_batch_id=?, last_received_at=?,score_version=?,snapshot_key=COALESCE(NULLIF(?,''),snapshot_key)
 				WHERE id=?`,
 				rec.ClientUUID, rec.Revision, rec.Name, rec.ClassName, rec.ExamTitle, c.sessionName,
 				rec.SubmittedAt, rec.UpdatedAt, rec.IP, rec.UA, c.answersJSON, c.scoresJSON, rec.TotalScore,
-				c.school, roomName, teacherName, tok.ID, batchID, now, rec.ScoreVersion, snapshotKey, oldID); err != nil {
+				c.school, roomName, tok.ID, batchID, now, rec.ScoreVersion, snapshotKey, oldID); err != nil {
 				return IngestResult{}, err
 			}
 			res.Updated++
@@ -501,9 +493,9 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 	if len(batchSessionName) > 100 {
 		batchSessionName = batchSessionName[:100]
 	}
-	if _, err := tx.Exec(`INSERT INTO report_batches(batch_id, room_id, school, room_name, teacher_name, exam_id, session_id, session_name, count, inserted, updated, ignored, status, error, remote_ip, token_id, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'ok','',?,?,?)`,
-		batchID, roomID, school, roomName, teacherName, examID, batchSessionID, batchSessionName, res.Received, res.Inserted, res.Updated, res.Ignored, remoteIP, tok.ID, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO report_batches(batch_id, room_id, school, room_name, exam_id, session_id, session_name, count, inserted, updated, ignored, status, error, remote_ip, token_id, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,'ok','',?,?,?)`,
+		batchID, roomID, school, roomName, examID, batchSessionID, batchSessionName, res.Received, res.Inserted, res.Updated, res.Ignored, remoteIP, tok.ID, now); err != nil {
 		return IngestResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -554,7 +546,6 @@ type BatchLog struct {
 	RoomID      string `json:"room_id"`
 	School      string `json:"school"`
 	RoomName    string `json:"room_name"`
-	TeacherName string `json:"teacher_name"`
 	ExamID      string `json:"exam_id"`
 	SessionID   string `json:"session_id"`
 	SessionName string `json:"session_name"`
@@ -572,7 +563,7 @@ func (s *Service) ListBatches(limit int) ([]BatchLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`SELECT id, batch_id, room_id, school, room_name, teacher_name, exam_id, session_id, session_name, count, inserted, updated, ignored, status, error, remote_ip, created_at
+	rows, err := s.db.Query(`SELECT id, batch_id, room_id, school, room_name, exam_id, session_id, session_name, count, inserted, updated, ignored, status, error, remote_ip, created_at
 		FROM report_batches ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -581,7 +572,7 @@ func (s *Service) ListBatches(limit int) ([]BatchLog, error) {
 	out := make([]BatchLog, 0)
 	for rows.Next() {
 		var b BatchLog
-		if err := rows.Scan(&b.ID, &b.BatchID, &b.RoomID, &b.School, &b.RoomName, &b.TeacherName, &b.ExamID, &b.SessionID, &b.SessionName, &b.Count, &b.Inserted, &b.Updated, &b.Ignored,
+		if err := rows.Scan(&b.ID, &b.BatchID, &b.RoomID, &b.School, &b.RoomName, &b.ExamID, &b.SessionID, &b.SessionName, &b.Count, &b.Inserted, &b.Updated, &b.Ignored,
 			&b.Status, &b.Error, &b.RemoteIP, &b.CreatedAt); err != nil {
 			return nil, err
 		}

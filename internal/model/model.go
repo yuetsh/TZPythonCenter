@@ -72,7 +72,6 @@ type ReportBatch struct {
 	RoomID          string           `json:"room_id"`
 	School          string           `json:"school,omitempty"`
 	RoomName        string           `json:"room_name,omitempty"`
-	TeacherName     string           `json:"teacher_name,omitempty"`
 	SessionID       string           `json:"session_id,omitempty"`
 	SessionName     string           `json:"session_name,omitempty"`
 	ExamID          string           `json:"exam_id"`

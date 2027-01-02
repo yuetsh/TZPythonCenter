@@ -67,7 +67,7 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("\xef\xbb\xbf")
 	w := csv.NewWriter(&buf)
-	header := []string{"学校", "机房", "教师", "考试ID", "考试名称", "场次ID", "场次名称", "准考证号", "姓名", "班级", "总分", "版本",
+	header := []string{"学校", "机房", "考试ID", "考试名称", "场次ID", "场次名称", "准考证号", "姓名", "班级", "总分", "版本",
 		"提交时间", "更新时间", "首次上报时间", "最近上报时间", "client_uuid"}
 	for _, q := range qids {
 		header = append(header, q+"_得分")
@@ -78,7 +78,7 @@ func (s *Service) ExportCSV(f SubmissionFilter) ([]byte, error) {
 		if roomName == "" {
 			roomName = d.RoomID
 		}
-		rec := []string{d.School, roomName, d.TeacherName, d.ExamID, d.ExamTitle, d.SessionID, d.SessionName, d.ExamNo, d.Name, d.ClassName, fmtScore(d.TotalScore),
+		rec := []string{d.School, roomName, d.ExamID, d.ExamTitle, d.SessionID, d.SessionName, d.ExamNo, d.Name, d.ClassName, fmtScore(d.TotalScore),
 			fmt.Sprintf("%d", d.Revision), d.SubmittedAt, d.UpdatedAt, d.FirstReceivedAt, d.LastReceivedAt, d.ClientUUID}
 		scoreMap := make(map[string]string, len(d.Scores))
 		for _, sc := range d.Scores {

@@ -74,7 +74,6 @@ func (s *Server) routes() {
 
 	// 教师机上报入口
 	r.Post("/api/report", s.handleReport)
-	r.Post("/api/v1/report", s.handleReport)
 	r.Get("/api/health", s.health)
 	r.Get("/api/directory", s.directory)
 	r.Get("/api/papers", s.publicPapers)
@@ -253,7 +252,7 @@ func (s *Server) originCheck(next http.Handler) http.Handler {
 			return
 		}
 		// 上报接口使用令牌鉴权，不依赖浏览器 Origin
-		if strings.HasPrefix(r.URL.Path, "/api/report") || strings.HasPrefix(r.URL.Path, "/api/v1/report") {
+		if strings.HasPrefix(r.URL.Path, "/api/report") {
 			next.ServeHTTP(w, r)
 			return
 		}

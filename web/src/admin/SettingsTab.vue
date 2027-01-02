@@ -50,7 +50,7 @@
       <h3>关于</h3>
       <div class="form-hint">
         {{ me?.app_name || '台州市中职Python技能测试数据中心' }} v{{ me?.version || '' }}
-        <br />数据上报接口：<span class="mono">POST /api/report</span>（兼容 <span class="mono">/api/v1/report</span>）
+        <br />数据上报接口：<span class="mono">POST /api/report</span>
         <br />请求头：<span class="mono">Authorization: Bearer &lt;token&gt;</span>，可选 <span class="mono">X-Signature: HMAC-SHA256(token, body)</span>
         <br />同一 (机房, 场次, 准考证号) 按 revision / updated_at 幂等 upsert；旧版无场次上报按 (机房, 考试, 准考证号) 兼容。上报数据按学校、机房归类。
       </div>
