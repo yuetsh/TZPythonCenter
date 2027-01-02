@@ -807,7 +807,7 @@ func TestHTTPApproveAllRoomBindings(t *testing.T) {
 	if data["approved"].(float64) != 2 || data["skipped"].(float64) != 1 {
 		t.Fatalf("approve-all result unexpected: %v", data)
 	}
-	// 同一机房的两条申请只保留一条通过，另一条被撤销；两个机房均已返回令牌。
+	// 同一机房的两条申请只通过最新一条（教师机本地记录），较早的申请被撤销；两个机房均已返回令牌。
 	statuses := []string{}
 	for _, tk := range tickets {
 		bs, err := env.svc.BindClaimStatus(tk.ClaimID, tk.PollToken)
@@ -819,7 +819,7 @@ func TestHTTPApproveAllRoomBindings(t *testing.T) {
 			t.Fatalf("approved binding missing token: %+v", bs)
 		}
 	}
-	if statuses[0] != "approved" || statuses[1] != "revoked" || statuses[2] != "approved" {
+	if statuses[0] != "revoked" || statuses[1] != "approved" || statuses[2] != "approved" {
 		t.Fatalf("unexpected statuses: %v", statuses)
 	}
 	// 没有待确认申请时再调用应安全返回 0。

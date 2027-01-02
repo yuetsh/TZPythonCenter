@@ -228,7 +228,9 @@ type ApproveAllBindingsResult struct {
 
 // ApproveAllRoomBindings 一键通过全部待确认的绑定申请；已失效或同一机房重复的申请会被跳过。
 func (s *Service) ApproveAllRoomBindings(actor string) (ApproveAllBindingsResult, error) {
-	rows, err := s.db.Query(`SELECT id FROM room_bindings WHERE status='pending' ORDER BY id`)
+	// 按 ID 倒序处理：同一机房有多条待确认申请时优先通过最新一条（教师机本地记录的是最近一次申请），
+	// 旧申请会在通过时被自动作废，避免把教师机当前凭据撤销掉。
+	rows, err := s.db.Query(`SELECT id FROM room_bindings WHERE status='pending' ORDER BY id DESC`)
 	if err != nil {
 		return ApproveAllBindingsResult{}, err
 	}
