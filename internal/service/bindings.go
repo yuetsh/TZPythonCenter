@@ -99,26 +99,47 @@ func (s *Service) BindRoom(in BindInput) (BindResult, error) {
 	return BindResult{Status: "approved", School: t.School, RoomName: t.RoomName, RoomID: t.RoomID, Token: newToken}, nil
 }
 
-// SelfUnbindRoom 教师机凭当前机房令牌解除自己的绑定：验证通过后轮换令牌并作废绑定记录。
+// SelfUnbindRoom 教师机凭当前机房令牌解除自己的绑定：在同一事务内校验令牌、
+// 轮换令牌并作废绑定记录，避免管理员解绑/重新绑定后旧请求误撤新绑定。
 func (s *Service) SelfUnbindRoom(roomID, token string) error {
 	roomID = strings.TrimSpace(roomID)
 	token = strings.TrimSpace(token)
 	if roomID == "" || token == "" {
 		return badRequest("缺少机房绑定凭据")
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	var id int64
-	var cur string
-	err := s.db.QueryRow(`SELECT id, token FROM report_tokens WHERE room_id=? ORDER BY id LIMIT 1`, roomID).Scan(&id, &cur)
+	var school, roomName string
+	err = tx.QueryRow(`SELECT id, school, room_name FROM report_tokens WHERE room_id=?`, roomID).Scan(&id, &school, &roomName)
 	if err == sql.ErrNoRows {
 		return notFound("机房不存在")
 	}
 	if err != nil {
 		return err
 	}
-	if cur != token {
+	res, err := tx.Exec(`UPDATE report_tokens SET token=? WHERE id=? AND room_id=? AND token=?`,
+		auth.RandomToken(24), id, roomID, token)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
 		return unauthorized("机房绑定凭据无效")
 	}
-	return s.UnbindRoom(id, "client")
+	if err := revokeApprovedBindings(tx, id, "client"); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.logf("已解除机房绑定：%s / %s (token_id=%d, 操作人=client)", school, roomName, id)
+	return nil
 }
 
 // UnbindRoom 解除机房的设备绑定：轮换令牌使原教师机失效，并作废生效绑定记录。
@@ -139,8 +160,7 @@ func (s *Service) UnbindRoom(tokenID int64, actor string) error {
 	if _, err := tx.Exec(`UPDATE report_tokens SET token=? WHERE id=?`, auth.RandomToken(24), tokenID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE token_id=? AND status='approved'`,
-		nowStr(), actor, tokenID); err != nil {
+	if err := revokeApprovedBindings(tx, tokenID, actor); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -148,4 +168,11 @@ func (s *Service) UnbindRoom(tokenID int64, actor string) error {
 	}
 	s.logf("已解除机房绑定：%s / %s (token_id=%d, 操作人=%s)", school, roomName, tokenID, actor)
 	return nil
+}
+
+// revokeApprovedBindings 在调用方的事务内将令牌的生效绑定标记为已吊销。
+func revokeApprovedBindings(tx *sql.Tx, tokenID int64, actor string) error {
+	_, err := tx.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE token_id=? AND status='approved'`,
+		nowStr(), actor, tokenID)
+	return err
 }

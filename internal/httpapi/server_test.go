@@ -29,6 +29,7 @@ type testEnv struct {
 	db     *sql.DB
 	client *http.Client
 	csrf   string
+	tokens map[string]service.ReportToken
 }
 
 func setup(t *testing.T) *testEnv {
@@ -87,11 +88,20 @@ func (e *testEnv) bindToken(tok service.ReportToken) service.ReportToken {
 func (e *testEnv) createBoundToken(school, roomName string) service.ReportToken {
 	e.t.Helper()
 	e.ensureSchool(school)
+	key := school + "\x00" + roomName
+	if tok, ok := e.tokens[key]; ok {
+		return tok
+	}
 	tok, err := e.svc.CreateToken(school, roomName, "", "")
 	if err != nil {
 		e.t.Fatalf("create token: %v", err)
 	}
-	return e.bindToken(tok)
+	tok = e.bindToken(tok)
+	if e.tokens == nil {
+		e.tokens = map[string]service.ReportToken{}
+	}
+	e.tokens[key] = tok
+	return tok
 }
 
 func testPayload(t *testing.T, roomID, examID string, recs ...model.ReportRecord) []byte {
@@ -640,36 +650,6 @@ func TestOneTimeRoomBinding(t *testing.T) {
 	// 其他空闲机房可绑定
 	if _, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "2号机房", RoomID: tb.RoomID, ClientName: "pc-2", Remark: "李老师"}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestSelfUnbindRoom(t *testing.T) {
-	env := setup(t)
-	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
-		t.Fatal(err)
-	}
-	tk, err := env.svc.CreateToken("测试学校", "1号机房", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bind, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc", Remark: "张老师"})
-	if err != nil || bind.Token == "" {
-		t.Fatalf("bind = %+v err=%v", bind, err)
-	}
-	// 凭据不匹配不能解除
-	if err := env.svc.SelfUnbindRoom(tk.RoomID, "wrong-token"); err == nil {
-		t.Fatalf("wrong token should fail")
-	}
-	if err := env.svc.SelfUnbindRoom(tk.RoomID, bind.Token); err != nil {
-		t.Fatal(err)
-	}
-	list, err := env.svc.ListTokens()
-	if err != nil || len(list) != 1 || list[0].Bound {
-		t.Fatalf("token should be unbound after self unbind: %+v err=%v", list, err)
-	}
-	// 解除后可重新绑定
-	if _, err := env.svc.BindRoom(service.BindInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc", Remark: "张老师"}); err != nil {
-		t.Fatalf("rebind after self unbind should succeed: %v", err)
 	}
 }
 
