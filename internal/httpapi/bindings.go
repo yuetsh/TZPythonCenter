@@ -5,6 +5,8 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+
+	"tzpythoncenter/internal/service"
 )
 
 // ---------- 机房绑定（教师机自动申请） ----------
@@ -15,6 +17,11 @@ type bindRequest struct {
 	RoomID     string `json:"room_id"`
 	ClientName string `json:"client_name"`
 	Remark     string `json:"remark"`
+	// 换绑前旧绑定凭据（可选），新绑定生效后用于自动释放旧机房绑定
+	PreviousRoomID    string `json:"previous_room_id"`
+	PreviousToken     string `json:"previous_token"`
+	PreviousClaimID   string `json:"previous_claim_id"`
+	PreviousPollToken string `json:"previous_poll_token"`
 }
 
 // publicBindRoom 教师机发起机房绑定申请。
@@ -24,7 +31,19 @@ func (s *Server) publicBindRoom(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	ticket, err := s.svc.CreateBindClaim(req.School, req.RoomName, req.RoomID, req.ClientName, clientIP(r), r.UserAgent(), req.Remark)
+	ticket, err := s.svc.CreateBindClaim(service.BindClaimInput{
+		School:            req.School,
+		RoomName:          req.RoomName,
+		RoomID:            req.RoomID,
+		ClientName:        req.ClientName,
+		ClientIP:          clientIP(r),
+		UserAgent:         r.UserAgent(),
+		Remark:            req.Remark,
+		PreviousRoomID:    req.PreviousRoomID,
+		PreviousToken:     req.PreviousToken,
+		PreviousClaimID:   req.PreviousClaimID,
+		PreviousPollToken: req.PreviousPollToken,
+	})
 	if err != nil {
 		s.respondErr(w, err)
 		return

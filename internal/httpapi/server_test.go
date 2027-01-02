@@ -465,7 +465,10 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 		t.Fatalf("no-token ingest status = %d %v", st, out)
 	}
 
-	ticket, err := env.svc.CreateBindClaim("台州市第一职业技术学校", "1号机房", "", "teacher-pc", "127.0.0.1", "test", "张老师")
+	ticket, err := env.svc.CreateBindClaim(service.BindClaimInput{
+		School: "台州市第一职业技术学校", RoomName: "1号机房",
+		ClientName: "teacher-pc", ClientIP: "127.0.0.1", UserAgent: "test", Remark: "张老师",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,6 +555,107 @@ func TestClientIPBehindProxy(t *testing.T) {
 	direct.Header.Set("X-Forwarded-For", "1.2.3.4")
 	if got := clientIP(direct); got != "203.0.113.50" {
 		t.Fatalf("direct clientIP = %q", got)
+	}
+}
+
+func TestRebindReleasesPreviousRoom(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
+	ta, err := env.svc.CreateToken("测试学校", "1号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := env.svc.CreateToken("测试学校", "2号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, err := env.svc.CreateToken("测试学校", "3号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bound := func(roomID, roomName, prevRoom, prevToken string) service.BindTicket {
+		t.Helper()
+		tk, err := env.svc.CreateBindClaim(service.BindClaimInput{
+			School: "测试学校", RoomName: roomName, RoomID: roomID, ClientName: "pc-1",
+			PreviousRoomID: prevRoom, PreviousToken: prevToken,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tk
+	}
+	tokenOf := func(tk service.BindTicket) string {
+		t.Helper()
+		bs, err := env.svc.BindClaimStatus(tk.ClaimID, tk.PollToken)
+		if err != nil || bs.Status != "approved" || bs.Token == "" {
+			t.Fatalf("binding status = %+v err=%v", bs, err)
+		}
+		return bs.Token
+	}
+	tokensState := func() map[string]bool {
+		t.Helper()
+		list, err := env.svc.ListTokens()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, tk := range list {
+			out[tk.RoomName] = tk.Bound
+		}
+		return out
+	}
+
+	claimA := bound(ta.RoomID, "1号机房", "", "")
+	tokenA := tokenOf(claimA)
+	// 换绑到未绑定的 2 号机房：没有他人冲突，自动通过，并释放本机原 1 号机房绑定
+	claimB := bound(tb.RoomID, "2号机房", ta.RoomID, tokenA)
+	if claimB.Status != "approved" {
+		t.Fatalf("rebind to unbound room should auto-approve: %+v", claimB)
+	}
+	_ = tokenOf(claimB)
+	state := tokensState()
+	if state["1号机房"] || !state["2号机房"] {
+		t.Fatalf("previous room should be released: %v", state)
+	}
+	if bs, err := env.svc.BindClaimStatus(claimA.ClaimID, claimA.PollToken); err != nil || bs.Status != "revoked" {
+		t.Fatalf("old claim should be revoked: %+v err=%v", bs, err)
+	}
+
+	// 旧令牌不匹配时不能释放原机房（防止冒充解除他人绑定）
+	claimC := bound(tc.RoomID, "3号机房", tb.RoomID, "wrong-token")
+	if claimC.Status != "approved" {
+		t.Fatalf("bind to unbound room should auto-approve: %+v", claimC)
+	}
+	if state = tokensState(); !state["2号机房"] || !state["3号机房"] {
+		t.Fatalf("mismatched previous token must not release old room: %v", state)
+	}
+
+	// 换绑到已被其他教师机绑定的机房：冲突待裁决，管理员通过后同样释放旧机房
+	conflict := bound(tb.RoomID, "2号机房", tc.RoomID, tokenOf(claimC))
+	if conflict.Status != "pending" {
+		t.Fatalf("rebind to occupied room should be pending: %+v", conflict)
+	}
+	list, err := env.svc.ListRoomBindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingID int64
+	for _, b := range list {
+		if b.Status == "pending" {
+			pendingID = b.ID
+		}
+	}
+	if pendingID == 0 {
+		t.Fatalf("pending conflict binding not found: %+v", list)
+	}
+	if err := env.svc.ApproveRoomBinding(pendingID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if state = tokensState(); state["3号机房"] || !state["2号机房"] {
+		t.Fatalf("approval should release previous room: %v", state)
 	}
 }
 
@@ -844,7 +948,7 @@ func TestHTTPApproveAllRoomBindings(t *testing.T) {
 	}
 	tickets := make([]service.BindTicket, 0, 3)
 	for _, req := range []struct{ school, room string }{{"学校A", "301"}, {"学校A", "301"}, {"学校B", "301"}} {
-		tk, err := env.svc.CreateBindClaim(req.school, req.room, "", "pc", "127.0.0.1", "ua", "")
+		tk, err := env.svc.CreateBindClaim(service.BindClaimInput{School: req.school, RoomName: req.room, ClientName: "pc", ClientIP: "127.0.0.1", UserAgent: "ua"})
 		if err != nil {
 			t.Fatal(err)
 		}

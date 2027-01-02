@@ -69,14 +69,34 @@ func (s *Service) loadTokenByID(id int64) (*ReportToken, error) {
 	return &t, nil
 }
 
+// BindClaimInput 是教师机绑定申请的参数。
+type BindClaimInput struct {
+	School     string
+	RoomName   string
+	RoomID     string
+	ClientName string
+	ClientIP   string
+	UserAgent  string
+	Remark     string
+	// 教师机换绑前持有的旧绑定凭据（可选）：新绑定生效后据此自动释放旧机房绑定
+	PreviousRoomID    string
+	PreviousToken     string
+	PreviousClaimID   string
+	PreviousPollToken string
+}
+
 // CreateBindClaim 教师机申请绑定机房。机房需已在中心登记且启用。
 // 默认自动绑定：机房当前没有已通过绑定时直接生效并轮换令牌；
 // 已有其他设备绑定时视为冲突，转 pending 由管理员裁决。
-func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP, userAgent, remark string) (BindTicket, error) {
-	school = strings.TrimSpace(school)
-	roomName = strings.TrimSpace(roomName)
-	roomID = strings.TrimSpace(roomID)
-	clientName = strings.TrimSpace(clientName)
+// 换绑生效时会释放本机原机房的绑定（需用旧绑定凭据验证是本机）。
+func (s *Service) CreateBindClaim(in BindClaimInput) (BindTicket, error) {
+	school := strings.TrimSpace(in.School)
+	roomName := strings.TrimSpace(in.RoomName)
+	roomID := strings.TrimSpace(in.RoomID)
+	clientName := strings.TrimSpace(in.ClientName)
+	clientIP := strings.TrimSpace(in.ClientIP)
+	userAgent := in.UserAgent
+	remark := in.Remark
 	if len(clientName) > 64 {
 		clientName = clientName[:64]
 	}
@@ -126,6 +146,29 @@ func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP
 	}
 	defer tx.Rollback()
 
+	// 识别换绑前持有的旧机房绑定：旧令牌与中心当前令牌一致时才认可（证明是本机持有者）
+	prevTokenID := int64(0)
+	prevTokenHash := ""
+	if prevRoom := strings.TrimSpace(in.PreviousRoomID); prevRoom != "" && strings.TrimSpace(in.PreviousToken) != "" {
+		var id int64
+		var curToken string
+		if e := tx.QueryRow(`SELECT id, token FROM report_tokens WHERE room_id=? LIMIT 1`, prevRoom).Scan(&id, &curToken); e == nil &&
+			id != t.ID && curToken == strings.TrimSpace(in.PreviousToken) {
+			prevTokenID = id
+			prevTokenHash = sha256Hex(curToken)
+		}
+	}
+	// 换绑到其他机房时，作废本机之前尚未处理的待裁决申请（凭 poll_token 校验）
+	if prevClaim := strings.TrimSpace(in.PreviousClaimID); prevClaim != "" && strings.TrimSpace(in.PreviousPollToken) != "" {
+		var claimTokenID int64
+		var pollHash string
+		if e := tx.QueryRow(`SELECT token_id, poll_hash FROM room_bindings WHERE claim_id=?`, prevClaim).Scan(&claimTokenID, &pollHash); e == nil &&
+			claimTokenID != t.ID && pollHash == sha256Hex(strings.TrimSpace(in.PreviousPollToken)) {
+			_, _ = tx.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE claim_id=? AND status='pending'`,
+				now, "auto", prevClaim)
+		}
+	}
+
 	// 原子判断并轮换令牌：仅当该机房尚无已通过绑定时才更新成功（自动绑定），否则视为冲突。
 	res, err := tx.Exec(`UPDATE report_tokens SET token=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM room_bindings WHERE token_id=? AND status='approved')`,
 		auth.RandomToken(24), t.ID, t.ID)
@@ -143,10 +186,13 @@ func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP
 			now, decidedBy, t.ID); err != nil {
 			return BindTicket{}, err
 		}
+		if err := releasePreviousToken(tx, prevTokenID, prevTokenHash, now, decidedBy); err != nil {
+			return BindTicket{}, err
+		}
 	}
-	if _, err := tx.Exec(`INSERT INTO room_bindings(claim_id, poll_hash, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		claimID, sha256Hex(pollToken), t.ID, t.School, t.RoomName, t.RoomID, clientName, strings.TrimSpace(clientIP), userAgent, remark, status, now, decidedAt, decidedBy); err != nil {
+	if _, err := tx.Exec(`INSERT INTO room_bindings(claim_id, poll_hash, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by, prev_token_id, prev_token_hash)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		claimID, sha256Hex(pollToken), t.ID, t.School, t.RoomName, t.RoomID, clientName, clientIP, userAgent, remark, status, now, decidedAt, decidedBy, prevTokenID, prevTokenHash); err != nil {
 		return BindTicket{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -158,6 +204,31 @@ func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP
 		s.logf("机房绑定申请（冲突待裁决）：%s / %s (room_id=%s, 来自 %s %s, 备注：%s)", t.School, t.RoomName, t.RoomID, clientIP, clientName, remark)
 	}
 	return BindTicket{ClaimID: claimID, PollToken: pollToken, Status: status}, nil
+}
+
+// releasePreviousToken 在换绑生效后释放旧机房绑定：仅当旧机房令牌仍与申请时一致
+// （未被轮换或被其他设备重新绑定）才轮换令牌并作废旧绑定，避免误伤后来者。
+func releasePreviousToken(tx *sql.Tx, tokenID int64, tokenHash, now, actor string) error {
+	if tokenID <= 0 || tokenHash == "" {
+		return nil
+	}
+	var cur string
+	err := tx.QueryRow(`SELECT token FROM report_tokens WHERE id=?`, tokenID).Scan(&cur)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sha256Hex(cur) != tokenHash {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE report_tokens SET token=? WHERE id=?`, auth.RandomToken(24), tokenID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE token_id=? AND status IN ('pending','approved')`,
+		now, actor, tokenID)
+	return err
 }
 
 // BindClaimStatus 查询绑定申请状态；管理员确认后返回机房令牌。
@@ -228,9 +299,10 @@ func (s *Service) ApproveRoomBinding(id int64, actor string) error {
 		return err
 	}
 	defer tx.Rollback()
-	var tokenID int64
-	var status, school, roomName string
-	err = tx.QueryRow(`SELECT token_id, status, school, room_name FROM room_bindings WHERE id=?`, id).Scan(&tokenID, &status, &school, &roomName)
+	var tokenID, prevTokenID int64
+	var status, school, roomName, prevTokenHash string
+	err = tx.QueryRow(`SELECT token_id, status, school, room_name, prev_token_id, prev_token_hash FROM room_bindings WHERE id=?`, id).
+		Scan(&tokenID, &status, &school, &roomName, &prevTokenID, &prevTokenHash)
 	if err == sql.ErrNoRows {
 		return notFound("绑定申请不存在")
 	}
@@ -258,6 +330,12 @@ func (s *Service) ApproveRoomBinding(id int64, actor string) error {
 	}
 	if _, err := tx.Exec(`UPDATE room_bindings SET status='approved', decided_at=?, decided_by=? WHERE id=?`, now, actor, id); err != nil {
 		return err
+	}
+	// 冲突裁决通过后，同样释放该教师机换绑前的旧机房绑定
+	if prevTokenID != tokenID {
+		if err := releasePreviousToken(tx, prevTokenID, prevTokenHash, now, actor); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
