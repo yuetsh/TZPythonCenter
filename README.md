@@ -107,7 +107,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 - 必须携带有效机房令牌 `Authorization: Bearer <token>`，且令牌必须存在已批准的机房绑定；中心按令牌绑定的机房识别，请求体和上报记录里的学校/机房字段不覆盖令牌绑定信息（学校始终使用令牌学校）；缺少令牌、令牌无效（如已被重新绑定/解除绑定）或令牌尚未绑定时返回 401。
 - 机房绑定接口（公开，供教师机一次性绑定）：
   - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记；`remark` 为申请人（教师机管理员姓名）。机房空闲时直接绑定：轮换令牌并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被绑定时返回 409 拒绝（提示当前绑定人，需管理员先解除绑定）。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
-  - `POST /api/rooms/unbind`：`{room_id, token}`，教师机删除所有数据时凭当前机房令牌解除绑定；验证通过后轮换令牌并作废绑定记录。
+  - `POST /api/rooms/unbind`：`{room_id, token}`，教师机删除所有数据时凭当前机房令牌解除绑定；中心在同一事务内校验 `room_id`+`token` 并轮换令牌、作废绑定记录，校验失败不改动绑定。
   - 管理端（需管理员会话）：`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌；原教师机需删除所有数据后重新绑定）。
 - 按当前产品约定，机房目录与绑定接口保持公开，不提供绑定码或管理员审批；绑定请求会记录申请人、机器名与来源 IP，管理台可查看并解除。
 
@@ -255,12 +255,12 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次、学生上报情况对比（按学校/班级/个人，用学生名单条目与上报记录按 `(school, exam_no)` 匹配，多场次去重）
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；提交详情按题展示作答：题干、选项正误标记、学生作答与正确答案、程序代码、运行输出、判分说明及得分；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
-- **学校与机房**：先添加学校，再选择学校添加机房；机房被教师机绑定后可在管理台查看绑定人、机器名与来源 IP，并可解除绑定（解除会轮换令牌，使原教师机失效）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除。学校下存在已批准的教师机绑定、或令牌存在已批准绑定时，禁止修改学校名，或修改机房名称、所属学校，需先解除绑定
+- **学校与机房**：先添加学校，再选择学校添加机房；同校同名机房与 `room_id` 必须唯一，重复创建或改名返回 400；机房被教师机绑定后可在管理台查看绑定人、机器名与来源 IP，并可解除绑定（解除会轮换令牌，使原教师机失效）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除。学校下存在已批准的教师机绑定、或令牌存在已批准绑定时，禁止修改学校名，或修改机房名称、所属学校，需先解除绑定
 - **试卷库**：新建 / 上传 / 编辑草稿 / 发布 / 预览 / 下载 / 删除共享试卷（支持单选、多选、判断、代码填空、程序题，富文本题干与图片，代码编辑器）；草稿可编辑和删除，发布后内容不可修改，默认允许拉取并可切换「允许拉取」「答案发布」开关；已发布试卷仅在未被教师机拉取时可删除，程序题必须配置测试用例（输入 + 期望输出）
 - **学生名单库 / 教师名单库**：学生名单按学校上传/下载/删除，教师名单全局共享（可多份）；支持 `.csv` / `.json` / `.xlsx`，教师机按本机学校拉取导入；页面支持名单条目筛选、单条增删改与批量删除，修改自动重写名单文件
 - **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）、清空所有数据（需输入确认口令 `DELETE_ALL`，删除成绩/批次/学校机房/试卷/名单及名单条目等，保留管理员与备份文件）
 
-管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在；存在已批准绑定时学校改名和令牌的学校/机房改名返回 400，需先解除绑定）。学生/教师名单条目接口：`GET/POST /api/admin/roster-entries`（`kind=student|teacher`，支持 `school`、`q` 筛选）、`PUT/DELETE /api/admin/roster-entries/{id}`、`POST /api/admin/roster-entries/batch-delete`（请求体 `{"ids":[1,2]}`，返回 `{"deleted":2}`），修改后自动重写对应名单文件。
+管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在；同校同名机房或相同 `room_id` 重复时返回 400；存在已批准绑定时学校改名和令牌的学校/机房改名返回 400，需先解除绑定）。学生/教师名单条目接口：`GET/POST /api/admin/roster-entries`（`kind=student|teacher`，支持 `school`、`q` 筛选）、`PUT/DELETE /api/admin/roster-entries/{id}`、`POST /api/admin/roster-entries/batch-delete`（请求体 `{"ids":[1,2]}`，返回 `{"deleted":2}`），修改后自动重写对应名单文件。
 
 ## 数据目录
 
@@ -275,7 +275,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 - `submission_papers`：随上报批次保存的试卷题目快照（唯一键 `room_id, session_id, exam_id`，用于提交详情展示）
 - `report_batches`：上报批次日志（成功/拒绝，保留最近 5000 条）
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
-- `report_tokens`：机房档案与机房令牌
+- `report_tokens`：机房档案与机房令牌（`(school, room_name)` 唯一；非空 `room_id` 唯一）
 - `room_bindings`：机房绑定记录（已通过/已吊销，含绑定人姓名、机器名与来源 IP）
 - `papers` / `paper_images`：试卷库（结构化内容存于 `paper_json`；`status` 区分草稿 `draft` / 已发布 `published`，`public` 控制是否允许教师机拉取，`pulled_at` 记录首次被教师机拉取的时间）与题干图片
 - `rosters` / `roster_entries`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；教师名单为全局共享，`school` 为空）与解析后的可编辑条目
@@ -292,7 +292,7 @@ internal/auth/           bcrypt、随机令牌、CSRF、UUID
 internal/model/          上报数据结构
 internal/service/        上报校验/落库、机房绑定、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
-migrations/              数据库迁移脚本（0001–0027，含试卷库、名单库、机房绑定等）
+migrations/              数据库迁移脚本（0001–0028，含试卷库、名单库、机房绑定等）
 web/                     Vue 3 + Vite + Naive UI 前端（src/admin 管理台、src/shared 公共模块）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本
