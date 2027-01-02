@@ -192,7 +192,7 @@ func (s *Service) Directory() (Directory, error) {
 	srows.Close()
 
 	rows, err := s.db.Query(`SELECT room_id, school, room_name FROM report_tokens
-		WHERE enabled=1 AND school<>'' AND room_name<>'' ORDER BY school, room_name, id`)
+		WHERE school<>'' AND room_name<>'' ORDER BY school, room_name, id`)
 	if err != nil {
 		return Directory{}, err
 	}

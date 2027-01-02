@@ -127,6 +127,52 @@ func TestMigrateSchoolsFromExistingData(t *testing.T) {
 	}
 }
 
+func TestMigrationsDropLegacyBindingFields(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db, tzpythoncenter.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	columns := func(query string) map[string]bool {
+		t.Helper()
+		rows, err := db.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = true
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	bindCols := columns(`SELECT name FROM pragma_table_info('room_bindings')`)
+	for _, col := range []string{"claim_id", "poll_hash", "prev_token_id", "prev_token_hash"} {
+		if bindCols[col] {
+			t.Fatalf("legacy column %s still exists", col)
+		}
+	}
+	for _, col := range []string{"token_id", "remark", "status"} {
+		if !bindCols[col] {
+			t.Fatalf("required column %s missing", col)
+		}
+	}
+	tokenCols := columns(`SELECT name FROM pragma_table_info('report_tokens')`)
+	if tokenCols["enabled"] {
+		t.Fatal("report_tokens.enabled should be removed")
+	}
+}
+
 func TestMigrateLegacySubmissionSnapshot(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "legacy-paper.db"))
 	if err != nil {

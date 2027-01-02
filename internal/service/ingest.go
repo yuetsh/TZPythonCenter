@@ -19,7 +19,6 @@ type ReportToken struct {
 	RoomID     string `json:"room_id"`
 	School     string `json:"school"`
 	RoomName   string `json:"room_name"`
-	Enabled    bool   `json:"enabled"`
 	CreatedAt  string `json:"created_at"`
 	LastUsedAt string `json:"last_used_at"`
 
@@ -31,12 +30,13 @@ type ReportToken struct {
 }
 
 func (s *Service) ListTokens() ([]ReportToken, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.name, t.token, t.room_id, t.school, t.room_name, t.enabled, t.created_at, t.last_used_at,
-		COALESCE((SELECT b.decided_at FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
-		COALESCE((SELECT b.client_name FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
-		COALESCE((SELECT b.client_ip FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
-		COALESCE((SELECT b.remark FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),'')
-		FROM report_tokens t ORDER BY t.id DESC`)
+	rows, err := s.db.Query(`SELECT t.id, t.name, t.token, t.room_id, t.school, t.room_name, t.created_at, t.last_used_at,
+		COALESCE(b.decided_at,''), COALESCE(b.client_name,''), COALESCE(b.client_ip,''), COALESCE(b.remark,'')
+		FROM report_tokens t
+		LEFT JOIN room_bindings b ON b.id = (
+			SELECT MAX(b2.id) FROM room_bindings b2 WHERE b2.token_id=t.id AND b2.status='approved'
+		)
+		ORDER BY t.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -44,12 +44,10 @@ func (s *Service) ListTokens() ([]ReportToken, error) {
 	out := make([]ReportToken, 0)
 	for rows.Next() {
 		var t ReportToken
-		var enabled int
-		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt,
+		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &t.CreatedAt, &t.LastUsedAt,
 			&t.BoundAt, &t.BoundName, &t.BoundIP, &t.BoundRemark); err != nil {
 			return nil, err
 		}
-		t.Enabled = enabled == 1
 		t.Bound = t.BoundAt != ""
 		out = append(out, t)
 	}
@@ -106,10 +104,9 @@ func (s *Service) CreateToken(school, roomName, name, roomID string) (ReportToke
 		RoomID:    roomID,
 		School:    school,
 		RoomName:  roomName,
-		Enabled:   true,
 		CreatedAt: nowStr(),
 	}
-	res, err := s.db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, enabled, created_at) VALUES(?,?,?,?,?,1,?)`,
+	res, err := s.db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, created_at) VALUES(?,?,?,?,?,?)`,
 		t.Name, t.Token, t.RoomID, t.School, t.RoomName, t.CreatedAt)
 	if err != nil {
 		return ReportToken{}, err
@@ -151,9 +148,8 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	defer tx.Rollback()
 	// 检查令牌是否存在
 	var t ReportToken
-	var enabled int
-	err = tx.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
-		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
+	err = tx.QueryRow(`SELECT id, name, token, room_id, school, room_name, created_at, last_used_at FROM report_tokens WHERE id=?`, id).
+		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &t.CreatedAt, &t.LastUsedAt)
 	if err == sql.ErrNoRows {
 		return ReportToken{}, notFound("令牌不存在")
 	}
@@ -186,7 +182,6 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 	}
 	t.School = school
 	t.RoomName = roomName
-	t.Enabled = enabled == 1
 	return t, nil
 }
 
@@ -218,17 +213,13 @@ func (s *Service) LoadReportToken(authHeader string) (*ReportToken, error) {
 		return nil, unauthorized("缺少上报令牌")
 	}
 	var t ReportToken
-	var enabled int
-	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, enabled, created_at, last_used_at FROM report_tokens WHERE token=?`, plain).
-		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt)
+	err := s.db.QueryRow(`SELECT id, name, token, room_id, school, room_name, created_at, last_used_at FROM report_tokens WHERE token=?`, plain).
+		Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &t.CreatedAt, &t.LastUsedAt)
 	if err == sql.ErrNoRows {
 		return nil, unauthorized("上报令牌无效，请重新绑定机房")
 	}
 	if err != nil {
 		return nil, err
-	}
-	if enabled != 1 {
-		return nil, unauthorized("该机房已被停用")
 	}
 	var bound int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM room_bindings WHERE token_id=? AND status='approved'`, t.ID).Scan(&bound); err != nil {
@@ -237,7 +228,6 @@ func (s *Service) LoadReportToken(authHeader string) (*ReportToken, error) {
 	if bound == 0 {
 		return nil, unauthorized("机房尚未绑定，请先在教师机完成绑定")
 	}
-	t.Enabled = true
 	return &t, nil
 }
 

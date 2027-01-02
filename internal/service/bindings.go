@@ -28,7 +28,7 @@ type BindResult struct {
 }
 
 // BindRoom 教师机绑定机房（一次性绑定）：
-// 机房需已在中心登记且启用；机房空闲时立即绑定并轮换令牌返回，已被绑定则拒绝。
+// 机房需已在中心登记；机房空闲时立即绑定并轮换令牌返回，已被绑定则拒绝。
 func (s *Service) BindRoom(in BindInput) (BindResult, error) {
 	school := strings.TrimSpace(in.School)
 	roomName := strings.TrimSpace(in.RoomName)
@@ -54,16 +54,15 @@ func (s *Service) BindRoom(in BindInput) (BindResult, error) {
 	defer tx.Rollback()
 
 	var t ReportToken
-	var enabled int
 	if roomID != "" {
-		err = tx.QueryRow(`SELECT id, school, room_name, room_id, enabled FROM report_tokens WHERE room_id=? AND enabled=1 ORDER BY id LIMIT 1`, roomID).
-			Scan(&t.ID, &t.School, &t.RoomName, &t.RoomID, &enabled)
+		err = tx.QueryRow(`SELECT id, school, room_name, room_id FROM report_tokens WHERE room_id=? ORDER BY id LIMIT 1`, roomID).
+			Scan(&t.ID, &t.School, &t.RoomName, &t.RoomID)
 	} else {
-		err = tx.QueryRow(`SELECT id, school, room_name, room_id, enabled FROM report_tokens WHERE school=? AND room_name=? AND enabled=1 ORDER BY id LIMIT 1`, school, roomName).
-			Scan(&t.ID, &t.School, &t.RoomName, &t.RoomID, &enabled)
+		err = tx.QueryRow(`SELECT id, school, room_name, room_id FROM report_tokens WHERE school=? AND room_name=? ORDER BY id LIMIT 1`, school, roomName).
+			Scan(&t.ID, &t.School, &t.RoomName, &t.RoomID)
 	}
 	if err == sql.ErrNoRows {
-		return BindResult{}, badRequest("数据中心未找到该机房，请确认管理员已在「学校与机房」中登记并启用")
+		return BindResult{}, badRequest("数据中心未找到该机房，请确认管理员已在「学校与机房」中登记")
 	}
 	if err != nil {
 		return BindResult{}, err
@@ -88,9 +87,9 @@ func (s *Service) BindRoom(in BindInput) (BindResult, error) {
 		return BindResult{}, err
 	}
 	now := nowStr()
-	if _, err := tx.Exec(`INSERT INTO room_bindings(claim_id, poll_hash, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		auth.RandomToken(12), "", t.ID, t.School, t.RoomName, t.RoomID, clientName, clientIP, userAgent, remark, "approved", now, now, "auto"); err != nil {
+	if _, err := tx.Exec(`INSERT INTO room_bindings(token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.School, t.RoomName, t.RoomID, clientName, clientIP, userAgent, remark, "approved", now, now, "auto"); err != nil {
 		return BindResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
