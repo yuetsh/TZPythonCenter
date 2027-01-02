@@ -277,7 +277,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：机房档案与机房令牌
 - `room_bindings`：机房绑定记录（已通过/已吊销，含绑定人姓名、机器名与来源 IP）
-- `papers` / `paper_images`：试卷库（试卷原始文件内容存于 `content` BLOB；`status` 区分草稿 `draft` / 已发布 `published`，`public` 控制是否允许教师机拉取，`pulled_at` 记录首次被教师机拉取的时间）与题干图片
+- `papers` / `paper_images`：试卷库（结构化内容存于 `paper_json`；`status` 区分草稿 `draft` / 已发布 `published`，`public` 控制是否允许教师机拉取，`pulled_at` 记录首次被教师机拉取的时间）与题干图片
 - `rosters` / `roster_entries`：名单库（`school` 归属学校、`kind` 区分 `student` 学生名单 / `teacher` 教师名单，名单原始文件内容存于 `content` BLOB；教师名单为全局共享，`school` 为空）与解析后的可编辑条目
 - `admins` / `sessions`：管理员与会话
 
@@ -292,7 +292,7 @@ internal/auth/           bcrypt、随机令牌、CSRF、UUID
 internal/model/          上报数据结构
 internal/service/        上报校验/落库、机房绑定、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
-migrations/              数据库迁移脚本（0001–0025，含试卷库、名单库、机房绑定等）
+migrations/              数据库迁移脚本（0001–0027，含试卷库、名单库、机房绑定等）
 web/                     Vue 3 + Vite + Naive UI 前端（src/admin 管理台、src/shared 公共模块）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本
