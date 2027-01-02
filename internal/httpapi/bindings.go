@@ -82,6 +82,15 @@ func (s *Server) adminApproveRoomBinding(w http.ResponseWriter, r *http.Request)
 	ok(w, nil)
 }
 
+func (s *Server) adminApproveAllRoomBindings(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.ApproveAllRoomBindings(subjectOf(r))
+	if err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, res)
+}
+
 func (s *Server) adminRejectRoomBinding(w http.ResponseWriter, r *http.Request) {
 	id, okID := bindingID(r)
 	if !okID {

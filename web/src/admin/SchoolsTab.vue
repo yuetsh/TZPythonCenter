@@ -16,7 +16,10 @@
           <h3>待确认的机房绑定</h3>
           <div class="muted" style="font-size: 12px; margin-top: 2px">教师机首次设置机房后会自动申请绑定，确认后该教师机才能上报成绩和获取答案</div>
         </div>
-        <span class="badge warn">{{ pendingBindings.length }} 条待确认</span>
+        <div class="row" style="gap: 8px; align-items: center">
+          <span class="badge warn">{{ pendingBindings.length }} 条待确认</span>
+          <n-button size="small" type="primary" :loading="bindAllBusy" :disabled="bindAllBusy" @click="approveAllBindings">全部通过</n-button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -174,6 +177,7 @@ const tokens = ref<any[]>([])
 const schools = ref<any[]>([])
 const bindings = ref<any[]>([])
 const bindBusy = reactive<Record<number, boolean>>({})
+const bindAllBusy = ref(false)
 const roomInputs = reactive<Record<string, string>>({})
 const newSchoolName = ref('')
 const loading = ref(false)
@@ -275,6 +279,21 @@ async function approveBinding(b: any) {
     fb.error(e.message || '操作失败')
   } finally {
     bindBusy[b.id] = false
+  }
+}
+
+async function approveAllBindings() {
+  if (bindAllBusy.value || pendingBindings.value.length === 0) return
+  if (!(await fb.confirm(`确认通过全部 ${pendingBindings.value.length} 条待确认的机房绑定申请？每个机房原绑定设备将失效。`))) return
+  bindAllBusy.value = true
+  try {
+    const res = await adminApi<any>('POST', '/api/admin/room-bindings/approve-all')
+    fb.ok(`已通过 ${res.approved} 条绑定申请${res.skipped ? `，跳过 ${res.skipped} 条已失效申请` : ''}`)
+    await load()
+  } catch (e: any) {
+    fb.error(e.message || '操作失败')
+  } finally {
+    bindAllBusy.value = false
   }
 }
 

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"strings"
 
 	"tzpythoncenter/internal/auth"
@@ -217,6 +218,48 @@ func (s *Service) ApproveRoomBinding(id int64, actor string) error {
 	}
 	s.logf("机房绑定已确认：%s / %s (token_id=%d, 操作人=%s)", school, roomName, tokenID, actor)
 	return nil
+}
+
+// ApproveAllBindingsResult 批量通过待确认绑定申请的结果。
+type ApproveAllBindingsResult struct {
+	Approved int `json:"approved"`
+	Skipped  int `json:"skipped"`
+}
+
+// ApproveAllRoomBindings 一键通过全部待确认的绑定申请；已失效或同一机房重复的申请会被跳过。
+func (s *Service) ApproveAllRoomBindings(actor string) (ApproveAllBindingsResult, error) {
+	rows, err := s.db.Query(`SELECT id FROM room_bindings WHERE status='pending' ORDER BY id`)
+	if err != nil {
+		return ApproveAllBindingsResult{}, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil && err != sql.ErrNoRows {
+			rows.Close()
+			return ApproveAllBindingsResult{}, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return ApproveAllBindingsResult{}, err
+	}
+	rows.Close()
+
+	var res ApproveAllBindingsResult
+	for _, id := range ids {
+		if err := s.ApproveRoomBinding(id, actor); err != nil {
+			var he *HTTPError
+			if errors.As(err, &he) {
+				res.Skipped++
+				continue
+			}
+			return res, err
+		}
+		res.Approved++
+	}
+	return res, nil
 }
 
 // RejectRoomBinding 拒绝一条待处理的绑定申请。

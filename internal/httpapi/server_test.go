@@ -776,6 +776,59 @@ func TestHTTPRoomBindingFlow(t *testing.T) {
 	}
 }
 
+func TestHTTPApproveAllRoomBindings(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("学校A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.CreateSchool("学校B"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.CreateToken("学校A", "301", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.CreateToken("学校B", "301", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	tickets := make([]service.BindTicket, 0, 3)
+	for _, req := range []struct{ school, room string }{{"学校A", "301"}, {"学校A", "301"}, {"学校B", "301"}} {
+		tk, err := env.svc.CreateBindClaim(req.school, req.room, "", "pc", "127.0.0.1", "ua")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tickets = append(tickets, tk)
+	}
+	env.login()
+	st, out := env.adminJSON("POST", "/api/admin/room-bindings/approve-all", nil)
+	if st != 200 {
+		t.Fatalf("approve-all status=%d out=%v", st, out)
+	}
+	data := out["data"].(map[string]any)
+	if data["approved"].(float64) != 2 || data["skipped"].(float64) != 1 {
+		t.Fatalf("approve-all result unexpected: %v", data)
+	}
+	// 同一机房的两条申请只保留一条通过，另一条被撤销；两个机房均已返回令牌。
+	statuses := []string{}
+	for _, tk := range tickets {
+		bs, err := env.svc.BindClaimStatus(tk.ClaimID, tk.PollToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statuses = append(statuses, bs.Status)
+		if bs.Status == "approved" && bs.Token == "" {
+			t.Fatalf("approved binding missing token: %+v", bs)
+		}
+	}
+	if statuses[0] != "approved" || statuses[1] != "revoked" || statuses[2] != "approved" {
+		t.Fatalf("unexpected statuses: %v", statuses)
+	}
+	// 没有待确认申请时再调用应安全返回 0。
+	st, out = env.adminJSON("POST", "/api/admin/room-bindings/approve-all", nil)
+	if st != 200 || out["data"].(map[string]any)["approved"].(float64) != 0 {
+		t.Fatalf("second approve-all status=%d out=%v", st, out)
+	}
+}
+
 func TestReportPaperSnapshotRoundTrip(t *testing.T) {
 	env := setup(t)
 	if _, err := env.svc.CreateSchool("测试学校"); err != nil {

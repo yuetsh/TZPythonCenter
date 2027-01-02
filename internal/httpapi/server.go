@@ -104,6 +104,7 @@ func (s *Server) routes() {
 			r.Delete("/tokens/{id}", s.adminDeleteToken)
 			r.Post("/tokens/{id}/unbind", s.adminUnbindRoom)
 			r.Get("/room-bindings", s.adminListRoomBindings)
+			r.Post("/room-bindings/approve-all", s.adminApproveAllRoomBindings)
 			r.Post("/room-bindings/{id}/approve", s.adminApproveRoomBinding)
 			r.Post("/room-bindings/{id}/reject", s.adminRejectRoomBinding)
 			r.Post("/uploads", s.adminUploadPaperImage)
