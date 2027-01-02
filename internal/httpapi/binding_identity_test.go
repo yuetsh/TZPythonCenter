@@ -51,6 +51,7 @@ func TestIngestUsesBoundSchoolInsteadOfRecordSchool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = env.bindToken(tok)
 	rec := sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35)
 	rec.School = "记录里的另一所学校"
 	body := testPayload(t, "room-1", "e_001", rec)

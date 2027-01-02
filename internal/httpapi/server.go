@@ -27,6 +27,8 @@ const (
 	adminCookie = "sid_admin"
 	adminTTL    = 12 * time.Hour
 	maxBodySize = 32 << 20 // 上报请求最大 32 MB
+	// 全局限流：正常上报是手动触发、按场次分批，1200 次/分钟足够；防止异常刷请求。
+	reportRateLimitPerMinute = 1200
 )
 
 type ctxKey string
@@ -44,6 +46,10 @@ type Server struct {
 
 	loginMu    sync.Mutex
 	loginFails map[string]*loginFail
+
+	reportMu    sync.Mutex
+	reportStart time.Time
+	reportHits  int
 }
 
 type loginFail struct {
@@ -301,6 +307,20 @@ func tokenOf(r *http.Request) string {
 // ---------- 上报入口 ----------
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	if !s.allowReportRequest(time.Now()) {
+		fail(w, http.StatusTooManyRequests, 42900, "上报请求过于频繁，请稍后再试")
+		return
+	}
+	headerRoom := r.Header.Get("X-Room-Id")
+	ip := clientIP(r)
+	// 先校验令牌、启用状态与已批准绑定，再读取最大 32MB 的请求体，
+	// 避免无凭据或未绑定请求触发大内存读取。
+	tok, err := s.svc.LoadReportToken(r.Header.Get("Authorization"))
+	if err != nil {
+		s.svc.LogRejected(headerRoom, "", ip, nil, err.Error())
+		s.respondErr(w, err)
+		return
+	}
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxBodySize+1))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40000, "读取请求体失败")
@@ -310,20 +330,35 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, 41300, "请求体过大")
 		return
 	}
-	headerRoom := r.Header.Get("X-Room-Id")
-	ip := clientIP(r)
-	tok, err := s.svc.AuthenticateReport(r.Header.Get("Authorization"), r.Header.Get("X-Signature"), rawBody)
-	if err != nil {
-		s.svc.LogRejected(headerRoom, "", ip, nil, err.Error())
+	if err := s.svc.VerifyReportSignature(tok, r.Header.Get("X-Signature"), rawBody); err != nil {
+		s.svc.LogRejected(headerRoom, "", ip, tok, err.Error())
 		s.respondErr(w, err)
 		return
 	}
+	s.svc.TouchReportToken(tok)
 	res, err := s.svc.Ingest(tok, headerRoom, ip, rawBody)
 	if err != nil {
 		s.respondErr(w, err)
 		return
 	}
 	ok(w, res)
+}
+
+// allowReportRequest 是全局限流窗口；请求体尚未读取，被限流的请求不写拒绝日志，
+// 避免异常刷请求继续放大数据库和日志。
+func (s *Server) allowReportRequest(now time.Time) bool {
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+	if s.reportStart.IsZero() || now.Sub(s.reportStart) >= time.Minute {
+		s.reportStart = now
+		s.reportHits = 1
+		return true
+	}
+	if s.reportHits >= reportRateLimitPerMinute {
+		return false
+	}
+	s.reportHits++
+	return true
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

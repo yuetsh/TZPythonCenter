@@ -180,10 +180,7 @@ func TestPaperLibrary(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("answers without token status=%d, want 401", resp.StatusCode)
 	}
-	tok, err := env.svc.CreateToken("", "", "测试机房", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tok := env.createBoundToken("测试学校", "1号机房")
 	// 未发布答案时拒绝取答案
 	req, _ := http.NewRequest(http.MethodGet, answersURL, nil)
 	req.Header.Set("Authorization", "Bearer "+tok.Token)
@@ -707,10 +704,7 @@ func TestPaperPublicSwitch(t *testing.T) {
 }
 
 func (e *testEnv) teacherGet(path string) (*http.Response, error) {
-	token, err := e.svc.CreateToken("", "", "test", "")
-	if err != nil {
-		return nil, err
-	}
+	token := e.createBoundToken("测试学校", "1号机房")
 	req, err := http.NewRequest("GET", path, nil)
 	if err != nil {
 		return nil, err

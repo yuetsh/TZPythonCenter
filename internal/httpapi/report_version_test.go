@@ -12,6 +12,7 @@ func TestVersionedReportsAndSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = e.bindToken(tok)
 	send := func(no string, v, total int, stem string) map[string]any {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"exam_id": "e", "session_id": "ss",

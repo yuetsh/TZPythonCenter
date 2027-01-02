@@ -53,6 +53,47 @@ func setup(t *testing.T) *testEnv {
 	return &testEnv{t: t, srv: srv, svc: svc, db: db, client: &http.Client{Jar: jar}}
 }
 
+func (e *testEnv) ensureSchool(name string) {
+	e.t.Helper()
+	schools, err := e.svc.ListSchools()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, s := range schools {
+		if s.Name == name {
+			return
+		}
+	}
+	if _, err := e.svc.CreateSchool(name); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// bindToken 为已经创建的令牌建立已批准绑定，并返回轮换后的令牌副本。
+func (e *testEnv) bindToken(tok service.ReportToken) service.ReportToken {
+	e.t.Helper()
+	bind, err := e.svc.BindRoom(service.BindInput{
+		School: tok.School, RoomName: tok.RoomName, RoomID: tok.RoomID,
+		ClientName: "test", Remark: "测试",
+	})
+	if err != nil {
+		e.t.Fatalf("bind token %s: %v", tok.RoomID, err)
+	}
+	tok.Token = bind.Token
+	return tok
+}
+
+// createBoundToken 创建学校（如不存在）并返回已批准绑定的令牌，供公开接口和上报测试使用。
+func (e *testEnv) createBoundToken(school, roomName string) service.ReportToken {
+	e.t.Helper()
+	e.ensureSchool(school)
+	tok, err := e.svc.CreateToken(school, roomName, "", "")
+	if err != nil {
+		e.t.Fatalf("create token: %v", err)
+	}
+	return e.bindToken(tok)
+}
+
 func testPayload(t *testing.T, roomID, examID string, recs ...model.ReportRecord) []byte {
 	t.Helper()
 	b := model.ReportBatch{RoomID: roomID, ExamID: examID, BatchID: "batch-1", Records: recs}
@@ -167,6 +208,7 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = env.bindToken(tok)
 	body := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35))
 
 	// 无令牌
@@ -277,7 +319,7 @@ func TestReportIngestAuthAndUpsert(t *testing.T) {
 
 func TestReportValidation(t *testing.T) {
 	env := setup(t)
-	tok, _ := env.svc.CreateToken("", "", "global", "")
+	tok := env.createBoundToken("测试学校", "1号机房")
 	// 空 records
 	body := testPayload(t, "room-x", "e_001")
 	if st, _ := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusBadRequest {
@@ -293,7 +335,7 @@ func TestReportValidation(t *testing.T) {
 	if st, _ := env.postReport([]byte("{bad"), tok.Token, "", ""); st != http.StatusBadRequest {
 		t.Fatalf("bad json status = %d, want 400", st)
 	}
-	// 全局令牌 + 记录缺 room_id 时使用 X-Room-Id
+	// 已批准绑定令牌的机房 ID 优先于记录和 X-Room-Id
 	rec = sampleRecord("S002", 1, "2026-12-30T02:05:00Z", 10)
 	rec.RoomID = ""
 	body = testPayload(t, "", "e_001", rec)
@@ -301,8 +343,8 @@ func TestReportValidation(t *testing.T) {
 		t.Fatalf("header room ingest status = %d %v", st, out)
 	}
 	d, err := env.svc.GetSubmission(1)
-	if err != nil || d.RoomID != "room-hdr" {
-		t.Fatalf("expected room-hdr, got %+v err=%v", d, err)
+	if err != nil || d.RoomID != tok.RoomID {
+		t.Fatalf("expected token room %q, got %+v err=%v", tok.RoomID, d, err)
 	}
 }
 
@@ -418,6 +460,7 @@ func TestClearAllData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = env.bindToken(tok)
 	if _, err := env.svc.CreateRoster("测试学校", "student", "学生名单.csv", []byte("准考证号,姓名\nS001,张三\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -474,6 +517,10 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 	// 未绑定机房、未带令牌，拒绝上报
 	if st, out := env.postReport(body, "", "", ""); st != http.StatusUnauthorized {
 		t.Fatalf("no-token ingest status = %d %v", st, out)
+	}
+	// 令牌有效但尚无已批准绑定，同样拒绝上报
+	if st, out := env.postReport(body, initial.Token, sign(initial.Token, body), ""); st != http.StatusUnauthorized {
+		t.Fatalf("unbound-token ingest status = %d %v", st, out)
 	}
 
 	bind, err := env.svc.BindRoom(service.BindInput{
@@ -730,6 +777,7 @@ func TestReportSessionDistinctAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = env.bindToken(tok)
 	recA := sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35)
 	recA.SessionID = "sess-a"
 	recA.SessionName = "上午场"
@@ -868,6 +916,7 @@ func TestReportPaperSnapshotRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tok = env.bindToken(tok)
 	trimTrue := true
 	batch := model.ReportBatch{
 		RoomID: "room-1", ExamID: "e_001", BatchID: "batch-paper-1", MultiplePartial: true,

@@ -202,8 +202,9 @@ func (s *Service) DeleteToken(id int64) error {
 	return nil
 }
 
-// AuthenticateReport 按 Authorization: Bearer <token> 鉴权上报机房（令牌由机房绑定确认后下发给教师机）。
-func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byte) (*ReportToken, error) {
+// LoadReportToken 校验 Authorization 中的令牌存在、启用且已有已批准的机房绑定。
+// 不读取请求体、不校验 HMAC，供上报入口在读取大请求体前先完成鉴权。
+func (s *Service) LoadReportToken(authHeader string) (*ReportToken, error) {
 	authHeader = strings.TrimSpace(authHeader)
 	if authHeader == "" {
 		return nil, unauthorized("缺少上报令牌：请先在教师机完成机房绑定")
@@ -229,17 +230,49 @@ func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byt
 	if enabled != 1 {
 		return nil, unauthorized("该机房已被停用")
 	}
+	var bound int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM room_bindings WHERE token_id=? AND status='approved'`, t.ID).Scan(&bound); err != nil {
+		return nil, err
+	}
+	if bound == 0 {
+		return nil, unauthorized("机房尚未绑定，请先在教师机完成绑定")
+	}
+	t.Enabled = true
+	return &t, nil
+}
+
+// VerifyReportSignature 校验可选的 HMAC 签名；未提供签名时保持兼容不校验。
+func (s *Service) VerifyReportSignature(tok *ReportToken, sigHeader string, rawBody []byte) error {
 	if sig := strings.TrimSpace(sigHeader); sig != "" {
-		mac := hmac.New(sha256.New, []byte(t.Token))
+		mac := hmac.New(sha256.New, []byte(tok.Token))
 		mac.Write(rawBody)
 		want := hex.EncodeToString(mac.Sum(nil))
 		if !hmac.Equal([]byte(strings.ToLower(sig)), []byte(want)) {
-			return nil, unauthorized("签名校验失败")
+			return unauthorized("签名校验失败")
 		}
 	}
-	t.Enabled = true
-	_, _ = s.db.Exec(`UPDATE report_tokens SET last_used_at=? WHERE id=?`, nowStr(), t.ID)
-	return &t, nil
+	return nil
+}
+
+// TouchReportToken 刷新令牌最近使用时间。
+func (s *Service) TouchReportToken(tok *ReportToken) {
+	if tok == nil {
+		return
+	}
+	_, _ = s.db.Exec(`UPDATE report_tokens SET last_used_at=? WHERE id=?`, nowStr(), tok.ID)
+}
+
+// AuthenticateReport 校验令牌、已批准绑定与可选签名，并刷新最近使用时间。
+func (s *Service) AuthenticateReport(authHeader, sigHeader string, rawBody []byte) (*ReportToken, error) {
+	tok, err := s.LoadReportToken(authHeader)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.VerifyReportSignature(tok, sigHeader, rawBody); err != nil {
+		return nil, err
+	}
+	s.TouchReportToken(tok)
+	return tok, nil
 }
 
 // IngestResult 是一批上报的处理结果。
@@ -253,6 +286,9 @@ type IngestResult struct {
 }
 
 const maxRecordsPerBatch = 5000
+
+// 上报批次日志（成功与拒绝）只保留最近记录，避免拒绝请求持续膨胀数据库。
+const maxReportLogRows = 5000
 
 // Ingest 接收并落库一批上报数据，按 (room_id, session_id, exam_no) upsert。
 func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBody []byte) (IngestResult, error) {
@@ -483,6 +519,7 @@ func (s *Service) Ingest(tok *ReportToken, headerRoomID, remoteIP string, rawBod
 	if err := tx.Commit(); err != nil {
 		return IngestResult{}, err
 	}
+	s.trimReportLogs(maxReportLogRows)
 	s.logf("收到上报批次 %s: room=%s exam=%s session=%s count=%d inserted=%d updated=%d ignored=%d from=%s",
 		batchID, roomID, examID, batchSessionID, res.Received, res.Inserted, res.Updated, res.Ignored, remoteIP)
 	return res, nil
@@ -506,7 +543,18 @@ func (s *Service) LogRejected(roomID, examID, remoteIP string, tok *ReportToken,
 	_, _ = s.db.Exec(`INSERT INTO report_batches(batch_id, room_id, school, room_name, exam_id, count, status, error, remote_ip, token_id, created_at)
 		VALUES('',?,?,?,?,?, 'rejected', ?,?,?,?)`,
 		strings.TrimSpace(roomID), school, roomName, strings.TrimSpace(examID), 0, msg, remoteIP, tokenID, nowStr())
+	s.trimReportLogs(maxReportLogRows)
 	s.logf("拒绝上报请求: room=%s from=%s reason=%s", roomID, remoteIP, msg)
+}
+
+// trimReportLogs 只保留最近 limit 条上报批次日志。
+func (s *Service) trimReportLogs(limit int) {
+	if limit <= 0 {
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM report_batches WHERE id IN (
+		SELECT id FROM report_batches ORDER BY id DESC LIMIT -1 OFFSET ?
+	)`, limit)
 }
 
 // BatchLog 是上报批次日志的一行。

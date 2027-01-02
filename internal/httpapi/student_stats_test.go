@@ -14,10 +14,7 @@ func TestStudentReportOverview(t *testing.T) {
 	if st, out := env.uploadRoster("椒江二职", "student", "学生名单.csv", csvData); st != http.StatusOK {
 		t.Fatalf("upload roster status=%d out=%v", st, out)
 	}
-	tok, err := env.svc.CreateToken("椒江二职", "1号机房", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tok := env.createBoundToken("椒江二职", "1号机房")
 	body := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35))
 	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusOK {
 		t.Fatalf("ingest status = %d %v", st, out)

@@ -73,11 +73,12 @@ type rosterListResp struct {
 
 func (e *testEnv) tokenForSchool(school string) string {
 	e.t.Helper()
+	e.ensureSchool(school)
 	tok, err := e.svc.CreateToken(school, "1号机房", "", "")
 	if err != nil {
 		e.t.Fatalf("create token for %s: %v", school, err)
 	}
-	return tok.Token
+	return e.bindToken(tok).Token
 }
 
 func (e *testEnv) deleteTokensForSchool(school string) {
@@ -258,11 +259,14 @@ func TestRosterLibrary(t *testing.T) {
 		t.Fatalf("global teacher roster download status=%d, want 200", resp.StatusCode)
 	}
 
+	// 解除已批准绑定后才能改名；改名后重新建立绑定继续验证名单
+	env.deleteTokensForSchool("椒江二职")
 	// 学校改名同步到名单
 	st, out = env.adminJSON("PUT", "/api/admin/schools/"+url.QueryEscape("椒江二职"), map[string]string{"name": "新学校"})
 	if st != 200 {
 		t.Fatalf("rename school status=%d out=%v", st, out)
 	}
+	tokenA = env.tokenForSchool("新学校")
 	st, listOut = env.getPublicRosters("?school="+url.QueryEscape("新学校"), tokenA)
 	if st != 200 || len(listOut.Data.Rosters) != 2 {
 		t.Fatalf("rosters after rename unexpected: status=%d out=%+v", st, listOut)
