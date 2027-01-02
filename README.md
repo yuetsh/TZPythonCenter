@@ -104,7 +104,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 
 鉴权规则：
 
-- 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体和上报记录里的学校/机房字段不覆盖令牌绑定信息（学校始终使用令牌学校）；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
+- 必须携带有效机房令牌 `Authorization: Bearer <token>`，且令牌必须存在已批准的机房绑定；中心按令牌绑定的机房识别，请求体和上报记录里的学校/机房字段不覆盖令牌绑定信息（学校始终使用令牌学校）；缺少令牌、令牌无效（如已被重新绑定/解除绑定）或令牌尚未绑定时返回 401。
 - 机房绑定接口（公开，供教师机一次性绑定）：
   - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人（教师机管理员姓名）。机房空闲时直接绑定：轮换令牌并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被绑定时返回 409 拒绝（提示当前绑定人，需管理员先解除绑定）。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
   - `POST /api/rooms/unbind`：`{room_id, token}`，教师机删除所有数据时凭当前机房令牌解除绑定；验证通过后轮换令牌并作废绑定记录。
@@ -165,7 +165,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 {"code":0,"message":"ok","data":{"batch_id":"...","received":1,"inserted":1,"updated":0,"ignored":0,"duplicates":0}}
 ```
 
-错误响应示例：`401` 令牌缺失/无效/签名错误，`400` 请求格式或字段错误，`413` 请求体超过 32 MB（单批最多 5000 条）。
+错误响应示例：`401` 令牌缺失/无效/未绑定/签名错误，`400` 请求格式或字段错误，`413` 请求体超过 32 MB（单批最多 5000 条），`429` 上报请求过于频繁。
 
 ### 去重 / upsert 规则
 
@@ -175,6 +175,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 - 每条提交独立关联不可变的题目快照。同场次的迟到批次不会改写其他考生的题干与标准答案。
 - 教师机重试同一批次是安全的
 - 被拒绝的请求也会写入批次日志（`status=rejected`），便于排查
+- `/api/report` 先校验令牌与已批准绑定，再读取最多 32 MB 的请求体；鉴权失败或限流请求不会读取请求体。上报入口全局限流 1200 次/分钟，超限返回 `429/42900`；上报批次日志（成功与拒绝）只保留最近 5000 条。
 
 ### 手工测试
 
@@ -200,7 +201,7 @@ curl -sS -X POST http://127.0.0.1:9000/api/report \
 
 ### 试卷库接口
 
-三个接口都要求有效机房令牌 `Authorization: Bearer <token>`。未授权返回 401。
+三个接口都要求有效且已有已批准绑定的机房令牌 `Authorization: Bearer <token>`。未授权或尚未绑定返回 401。
 
 ```
 GET /api/papers                      # 仅列出已发布且允许拉取的试卷
@@ -272,7 +273,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 
 - `submissions`：汇总的学生提交（唯一键 `room_id, session_id, exam_no`，含场次 ID/名称）
 - `submission_papers`：随上报批次保存的试卷题目快照（唯一键 `room_id, session_id, exam_id`，用于提交详情展示）
-- `report_batches`：上报批次日志（成功/拒绝）
+- `report_batches`：上报批次日志（成功/拒绝，保留最近 5000 条）
 - `schools`：学校列表（先添加学校，再在学校下添加机房）
 - `report_tokens`：机房档案与机房令牌
 - `room_bindings`：机房绑定记录（已通过/已吊销，含绑定人姓名、机器名与来源 IP）
