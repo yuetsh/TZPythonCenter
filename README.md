@@ -84,7 +84,7 @@ docker compose run --rm tzpythoncenter --reset-admin   # 新密码会打印在�
 ## 与教师机对接
 
 1. 先在中心管理台「学校与机房」添加学校，并在学校下添加机房（可提前把各校机房建好）。
-2. 教师机首次设置本机学校机房（或在「数据中心上报」页点击“绑定机房”）时，会自动向中心提交机房绑定申请；中心管理台「学校与机房」顶部出现「待确认的机房绑定」，管理员点击“通过”后，教师机自动取得机房令牌，无需分发或填写任何上报码。
+2. 教师机首次设置本机学校机房（或在「数据中心上报」页点击“绑定机房”）时，会自动向中心提交机房绑定申请：机房当前未被其他教师机绑定时**自动通过**，教师机直接取得机房令牌；若该机房已绑定其他教师机（或存在冲突），申请进入中心管理台「学校与机房」顶部的「待裁决的机房绑定」，管理员点击“通过”后教师机自动取得机房令牌。整个过程无需分发或填写任何上报码。
    - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，本地调试可在「数据中心上报」页修改
    - 绑定确认后，该教师机的成绩上报、拉取试卷/名单与考后取答案都会自动携带机房令牌；解除绑定或重新绑定其他设备会使原教师机令牌失效
    - 考后取答案（`/api/papers/{id}/answers`）使用同一机房令牌；且管理员需在「试卷库」打开该试卷的「答案发布」开关，未发布时接口返回 403
@@ -106,7 +106,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 
 - 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体里的学校/机房字段不覆盖令牌绑定信息；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
 - 机房绑定接口（公开，供教师机自动申请绑定）：
-  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人/备注，展示在待确认列表中；返回 `{claim_id, poll_token, status:"pending"}`。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
+  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人/备注，展示在待裁决列表中；机房未被绑定时自动通过（返回 `status:"approved"` 并轮换令牌），已绑定其他教师机时返回 `{claim_id, poll_token, status:"pending"}` 待管理员裁决。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
   - `POST /api/rooms/bind/status`：`{claim_id, poll_token}`，返回 `{status, school, room_name, room_id, token?}`；仅管理员确认（`approved`）后返回机房令牌。
   - 管理端（需管理员会话）：`GET /api/admin/room-bindings`、`POST /api/admin/room-bindings/{id}/approve`（确认并轮换机房令牌）、`POST /api/admin/room-bindings/approve-all`（一键通过全部待确认申请）、`POST /api/admin/room-bindings/{id}/reject`、`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
 

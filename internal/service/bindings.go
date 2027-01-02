@@ -25,9 +25,15 @@ type RoomBinding struct {
 	CreatedAt  string `json:"created_at"`
 	DecidedAt  string `json:"decided_at"`
 	DecidedBy  string `json:"decided_by"`
+
+	// 该机房当前已通过的绑定信息（用于管理员裁决冲突申请时对比）
+	BoundName   string `json:"bound_name,omitempty"`
+	BoundIP     string `json:"bound_ip,omitempty"`
+	BoundRemark string `json:"bound_remark,omitempty"`
 }
 
 // BindTicket 是教师机发起绑定申请后得到的凭据（仅发起方可见）。
+// 机房未被其他教师机绑定时自动通过（status=approved），存在冲突时为 pending 待管理员裁决。
 type BindTicket struct {
 	ClaimID   string `json:"claim_id"`
 	PollToken string `json:"poll_token"`
@@ -63,7 +69,9 @@ func (s *Service) loadTokenByID(id int64) (*ReportToken, error) {
 	return &t, nil
 }
 
-// CreateBindClaim 教师机申请绑定机房。机房需已在中心登记且启用；申请需管理员确认后生效。
+// CreateBindClaim 教师机申请绑定机房。机房需已在中心登记且启用。
+// 默认自动绑定：机房当前没有已通过绑定时直接生效并轮换令牌；
+// 已有其他设备绑定时视为冲突，转 pending 由管理员裁决。
 func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP, userAgent, remark string) (BindTicket, error) {
 	school = strings.TrimSpace(school)
 	roomName = strings.TrimSpace(roomName)
@@ -111,13 +119,45 @@ func (s *Service) CreateBindClaim(school, roomName, roomID, clientName, clientIP
 	claimID := auth.RandomToken(12)
 	pollToken := auth.RandomToken(24)
 	now := nowStr()
-	if _, err := s.db.Exec(`INSERT INTO room_bindings(claim_id, poll_hash, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		claimID, sha256Hex(pollToken), t.ID, t.School, t.RoomName, t.RoomID, clientName, strings.TrimSpace(clientIP), userAgent, remark, "pending", now); err != nil {
+
+	tx, err := s.db.Begin()
+	if err != nil {
 		return BindTicket{}, err
 	}
-	s.logf("机房绑定申请：%s / %s (room_id=%s, 来自 %s %s, 备注：%s)", t.School, t.RoomName, t.RoomID, clientIP, clientName, remark)
-	return BindTicket{ClaimID: claimID, PollToken: pollToken, Status: "pending"}, nil
+	defer tx.Rollback()
+
+	// 原子判断并轮换令牌：仅当该机房尚无已通过绑定时才更新成功（自动绑定），否则视为冲突。
+	res, err := tx.Exec(`UPDATE report_tokens SET token=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM room_bindings WHERE token_id=? AND status='approved')`,
+		auth.RandomToken(24), t.ID, t.ID)
+	if err != nil {
+		return BindTicket{}, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return BindTicket{}, err
+	}
+	status, decidedAt, decidedBy := "pending", "", ""
+	if affected == 1 {
+		status, decidedAt, decidedBy = "approved", now, "auto"
+		if _, err := tx.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE token_id=? AND status IN ('pending','approved')`,
+			now, decidedBy, t.ID); err != nil {
+			return BindTicket{}, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO room_bindings(claim_id, poll_hash, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		claimID, sha256Hex(pollToken), t.ID, t.School, t.RoomName, t.RoomID, clientName, strings.TrimSpace(clientIP), userAgent, remark, status, now, decidedAt, decidedBy); err != nil {
+		return BindTicket{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return BindTicket{}, err
+	}
+	if status == "approved" {
+		s.logf("机房绑定自动通过：%s / %s (room_id=%s, 来自 %s %s, 备注：%s)", t.School, t.RoomName, t.RoomID, clientIP, clientName, remark)
+	} else {
+		s.logf("机房绑定申请（冲突待裁决）：%s / %s (room_id=%s, 来自 %s %s, 备注：%s)", t.School, t.RoomName, t.RoomID, clientIP, clientName, remark)
+	}
+	return BindTicket{ClaimID: claimID, PollToken: pollToken, Status: status}, nil
 }
 
 // BindClaimStatus 查询绑定申请状态；管理员确认后返回机房令牌。
@@ -160,7 +200,10 @@ func (s *Service) BindClaimStatus(claimID, pollToken string) (BindStatus, error)
 
 // ListRoomBindings 返回绑定申请记录（待确认的在最前）。
 func (s *Service) ListRoomBindings() ([]RoomBinding, error) {
-	rows, err := s.db.Query(`SELECT id, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by
+	rows, err := s.db.Query(`SELECT id, token_id, school, room_name, room_id, client_name, client_ip, user_agent, remark, status, created_at, decided_at, decided_by,
+		COALESCE((SELECT b2.client_name FROM room_bindings b2 WHERE b2.token_id=room_bindings.token_id AND b2.status='approved' ORDER BY b2.id DESC LIMIT 1),''),
+		COALESCE((SELECT b2.client_ip FROM room_bindings b2 WHERE b2.token_id=room_bindings.token_id AND b2.status='approved' ORDER BY b2.id DESC LIMIT 1),''),
+		COALESCE((SELECT b2.remark FROM room_bindings b2 WHERE b2.token_id=room_bindings.token_id AND b2.status='approved' ORDER BY b2.id DESC LIMIT 1),'')
 		FROM room_bindings ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
@@ -169,7 +212,8 @@ func (s *Service) ListRoomBindings() ([]RoomBinding, error) {
 	out := make([]RoomBinding, 0)
 	for rows.Next() {
 		var b RoomBinding
-		if err := rows.Scan(&b.ID, &b.TokenID, &b.School, &b.RoomName, &b.RoomID, &b.ClientName, &b.ClientIP, &b.UserAgent, &b.Remark, &b.Status, &b.CreatedAt, &b.DecidedAt, &b.DecidedBy); err != nil {
+		if err := rows.Scan(&b.ID, &b.TokenID, &b.School, &b.RoomName, &b.RoomID, &b.ClientName, &b.ClientIP, &b.UserAgent, &b.Remark, &b.Status, &b.CreatedAt, &b.DecidedAt, &b.DecidedBy,
+			&b.BoundName, &b.BoundIP, &b.BoundRemark); err != nil {
 			return nil, err
 		}
 		out = append(out, b)

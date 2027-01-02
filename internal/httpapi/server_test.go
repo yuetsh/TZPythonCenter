@@ -469,23 +469,19 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if ticket.Status != "approved" {
+		t.Fatalf("first bind should auto-approve: %+v", ticket)
+	}
 	bs, err := env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
-	if err != nil || bs.Status != "pending" {
-		t.Fatalf("bind status pending = %+v err=%v", bs, err)
+	if err != nil || bs.Status != "approved" || bs.Token == "" {
+		t.Fatalf("bind status approved = %+v err=%v", bs, err)
 	}
 	if _, err := env.svc.BindClaimStatus(ticket.ClaimID, "wrong-token"); err == nil {
 		t.Fatalf("wrong poll token should fail")
 	}
 	list, err := env.svc.ListRoomBindings()
-	if err != nil || len(list) != 1 || list[0].Status != "pending" || list[0].Remark != "张老师" {
+	if err != nil || len(list) != 1 || list[0].Status != "approved" || list[0].Remark != "张老师" {
 		t.Fatalf("bindings = %+v err=%v", list, err)
-	}
-	if err := env.svc.ApproveRoomBinding(list[0].ID, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	bs, err = env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
-	if err != nil || bs.Status != "approved" || bs.Token == "" {
-		t.Fatalf("bind status approved = %+v err=%v", bs, err)
 	}
 	boundToken := bs.Token
 
@@ -762,8 +758,8 @@ func TestHTTPRoomBindingFlow(t *testing.T) {
 			Status    string `json:"status"`
 		} `json:"data"`
 	}
-	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-1"}, &bindOut); st != 200 || bindOut.Data.Status != "pending" || bindOut.Data.ClaimID == "" || bindOut.Data.PollToken == "" {
-		t.Fatalf("bind status=%d out=%+v", st, bindOut)
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-1"}, &bindOut); st != 200 || bindOut.Data.Status != "approved" || bindOut.Data.ClaimID == "" || bindOut.Data.PollToken == "" {
+		t.Fatalf("first bind should auto-approve status=%d out=%+v", st, bindOut)
 	}
 	var statusOut struct {
 		Code int `json:"code"`
@@ -772,28 +768,62 @@ func TestHTTPRoomBindingFlow(t *testing.T) {
 			Token  string `json:"token"`
 		} `json:"data"`
 	}
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "pending" || statusOut.Data.Token != "" {
-		t.Fatalf("status pending=%d out=%+v", st, statusOut)
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" {
+		t.Fatalf("status approved=%d out=%+v", st, statusOut)
+	}
+	firstToken := statusOut.Data.Token
+	firstClaim := bindOut.Data
+
+	// 已绑定机房再次申请 -> 冲突，转 pending 待管理员裁决
+	var conflictOut struct {
+		Code int `json:"code"`
+		Data struct {
+			ClaimID   string `json:"claim_id"`
+			PollToken string `json:"poll_token"`
+			Status    string `json:"status"`
+		} `json:"data"`
+	}
+	if st := postJSON("/api/rooms/bind", map[string]string{"school": "测试学校", "room_name": "1号机房", "room_id": "", "client_name": "pc-2"}, &conflictOut); st != 200 || conflictOut.Data.Status != "pending" {
+		t.Fatalf("conflict bind should be pending status=%d out=%+v", st, conflictOut)
 	}
 
 	env.login()
 	_, list := env.adminJSON("GET", "/api/admin/room-bindings", nil)
 	items := list["data"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["status"] != "pending" {
+	if len(items) != 2 {
 		t.Fatalf("bindings=%v", items)
 	}
-	id := int(items[0].(map[string]any)["id"].(float64))
-	if st, out := env.adminJSON("POST", "/api/admin/room-bindings/"+itoa(id)+"/approve", nil); st != 200 {
+	var pendingID int
+	for _, it := range items {
+		m := it.(map[string]any)
+		if m["status"] == "pending" && m["client_name"] == "pc-2" {
+			if m["bound_name"] != "pc-1" {
+				t.Fatalf("conflict should show current bound client: %v", m)
+			}
+			pendingID = int(m["id"].(float64))
+		}
+	}
+	if pendingID == 0 {
+		t.Fatalf("pending conflict binding not found: %v", items)
+	}
+	if st, out := env.adminJSON("POST", "/api/admin/room-bindings/"+itoa(pendingID)+"/approve", nil); st != 200 {
 		t.Fatalf("approve status=%d out=%v", st, out)
 	}
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" {
-		t.Fatalf("status approved=%d out=%+v", st, statusOut)
+	statusOut.Data.Token = ""
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": conflictOut.Data.ClaimID, "poll_token": conflictOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "approved" || statusOut.Data.Token == "" || statusOut.Data.Token == firstToken {
+		t.Fatalf("conflict approved=%d out=%+v", st, statusOut)
+	}
+	// 原绑定被新通过的解绑（令牌已轮换）
+	firstStatus := statusOut
+	firstStatus.Data.Token = ""
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": firstClaim.ClaimID, "poll_token": firstClaim.PollToken}, &firstStatus); st != 200 || firstStatus.Data.Status != "revoked" {
+		t.Fatalf("old binding should be revoked=%d out=%+v", st, firstStatus)
 	}
 	if st, out := env.adminJSON("POST", "/api/admin/tokens/1/unbind", nil); st != 200 {
 		t.Fatalf("unbind status=%d out=%v", st, out)
 	}
 	statusOut.Data.Token = ""
-	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": bindOut.Data.ClaimID, "poll_token": bindOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "revoked" || statusOut.Data.Token != "" {
+	if st := postJSON("/api/rooms/bind/status", map[string]string{"claim_id": conflictOut.Data.ClaimID, "poll_token": conflictOut.Data.PollToken}, &statusOut); st != 200 || statusOut.Data.Status != "revoked" || statusOut.Data.Token != "" {
 		t.Fatalf("status revoked=%d out=%+v", st, statusOut)
 	}
 }
@@ -826,7 +856,11 @@ func TestHTTPApproveAllRoomBindings(t *testing.T) {
 		t.Fatalf("approve-all status=%d out=%v", st, out)
 	}
 	data := out["data"].(map[string]any)
-	if data["approved"].(float64) != 2 || data["skipped"].(float64) != 1 {
+	// 学校A、学校B 首次申请均已自动通过，仅学校A 的重复申请为冲突待裁决
+	if tickets[0].Status != "approved" || tickets[1].Status != "pending" || tickets[2].Status != "approved" {
+		t.Fatalf("ticket statuses unexpected: %+v", tickets)
+	}
+	if data["approved"].(float64) != 1 || data["skipped"].(float64) != 0 {
 		t.Fatalf("approve-all result unexpected: %v", data)
 	}
 	// 同一机房的两条申请只通过最新一条（教师机本地记录），较早的申请被撤销；两个机房均已返回令牌。

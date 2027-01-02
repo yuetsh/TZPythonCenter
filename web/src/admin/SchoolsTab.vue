@@ -13,11 +13,11 @@
     <div v-if="pendingBindings.length > 0" class="panel bind-panel">
       <div class="panel-title-row">
         <div>
-          <h3>待确认的机房绑定</h3>
-          <div class="muted" style="font-size: 12px; margin-top: 2px">教师机首次设置机房后会自动申请绑定，确认后该教师机才能上报成绩和获取答案</div>
+          <h3>待裁决的机房绑定（冲突）</h3>
+          <div class="muted" style="font-size: 12px; margin-top: 2px">机房未绑定时教师机自动完成绑定；此处为冲突申请（该机房已绑定其他教师机，或存在其他冲突），裁决后该教师机才能上报成绩和获取答案</div>
         </div>
         <div class="row" style="gap: 8px; align-items: center">
-          <span class="badge warn">{{ pendingBindings.length }} 条待确认</span>
+          <span class="badge warn">{{ pendingBindings.length }} 条待裁决</span>
           <n-button size="small" type="primary" :loading="bindAllBusy" :disabled="bindAllBusy" @click="approveAllBindings">全部通过</n-button>
         </div>
       </div>
@@ -29,7 +29,12 @@
           <tbody>
             <tr v-for="b in pendingBindings" :key="b.id">
               <td>{{ b.school || '—' }}</td>
-              <td>{{ b.room_name || '—' }}</td>
+              <td>
+                <div>{{ b.room_name || '—' }}</div>
+                <div v-if="b.bound_name || b.bound_ip || b.bound_remark" class="muted" style="font-size: 11px">
+                  当前已绑定：{{ [b.bound_remark, b.bound_name, b.bound_ip].filter(Boolean).join(' · ') }}
+                </div>
+              </td>
               <td style="max-width: 220px; word-break: break-word">{{ b.remark || '—' }}</td>
               <td>
                 <div>{{ b.client_name || '—' }}</div>
