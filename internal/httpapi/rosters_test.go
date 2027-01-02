@@ -73,12 +73,7 @@ type rosterListResp struct {
 
 func (e *testEnv) tokenForSchool(school string) string {
 	e.t.Helper()
-	e.ensureSchool(school)
-	tok, err := e.svc.CreateToken(school, "1号机房", "", "")
-	if err != nil {
-		e.t.Fatalf("create token for %s: %v", school, err)
-	}
-	return e.bindToken(tok).Token
+	return e.createBoundToken(school, "1号机房").Token
 }
 
 func (e *testEnv) deleteTokensForSchool(school string) {
@@ -92,6 +87,11 @@ func (e *testEnv) deleteTokensForSchool(school string) {
 			if err := e.svc.DeleteToken(tok.ID); err != nil {
 				e.t.Fatal(err)
 			}
+		}
+	}
+	for key := range e.tokens {
+		if strings.HasPrefix(key, school+"\x00") {
+			delete(e.tokens, key)
 		}
 	}
 }

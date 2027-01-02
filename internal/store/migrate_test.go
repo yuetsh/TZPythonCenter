@@ -185,6 +185,62 @@ func TestMigrationsDropLegacyBindingFields(t *testing.T) {
 	}
 }
 
+func TestMigrationRoomUniqueness(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "rooms.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db, tzpythoncenter.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	indexes := map[string]bool{}
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='report_tokens'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		indexes[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"uq_report_tokens_school_room", "uq_report_tokens_room_id"} {
+		if !indexes[name] {
+			t.Fatalf("unique index %s missing", name)
+		}
+	}
+	insert := func(name, token, roomID, school, roomName string) error {
+		_, err := db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, created_at) VALUES(?,?,?,?,?,'2027-01-02T00:00:00Z')`,
+			name, token, roomID, school, roomName)
+		return err
+	}
+	if err := insert("A", "tok-a", "room-a", "学校A", "1号机房"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("A2", "tok-a2", "room-a2", "学校A", "1号机房"); err == nil {
+		t.Fatal("duplicate school + room name should be rejected")
+	}
+	if err := insert("A3", "tok-a3", "room-a", "学校A", "2号机房"); err == nil {
+		t.Fatal("duplicate room_id should be rejected")
+	}
+	if err := insert("B", "tok-b", "room-b", "学校B", "1号机房"); err != nil {
+		t.Fatalf("same room name in another school: %v", err)
+	}
+	if err := insert("empty1", "tok-e1", "", "", "全局1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("empty2", "tok-e2", "", "", "全局2"); err != nil {
+		t.Fatalf("multiple empty room_id should be allowed: %v", err)
+	}
+}
+
 func TestMigrateLegacySubmissionSnapshot(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "legacy-paper.db"))
 	if err != nil {

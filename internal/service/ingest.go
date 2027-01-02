@@ -29,6 +29,30 @@ type ReportToken struct {
 	BoundRemark string `json:"bound_remark"`
 }
 
+// tokenQueryer 兼容 *sql.DB 与 *sql.Tx 的单行查询。
+type tokenQueryer interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// roomTokenExists 检查同校同名机房是否已被占用；excludeID 供修改时排除自身。
+func roomTokenExists(q tokenQueryer, school, roomName string, excludeID int64) (bool, error) {
+	var n int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM report_tokens WHERE school=? AND room_name=? AND id<>?`,
+		school, roomName, excludeID).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// roomIDExists 检查机房 ID 是否已被占用。
+func roomIDExists(q tokenQueryer, roomID string) (bool, error) {
+	var n int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM report_tokens WHERE room_id=?`, roomID).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (s *Service) ListTokens() ([]ReportToken, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.name, t.token, t.room_id, t.school, t.room_name, t.created_at, t.last_used_at,
 		COALESCE(b.decided_at,''), COALESCE(b.client_name,''), COALESCE(b.client_ip,''), COALESCE(b.remark,'')
@@ -98,6 +122,18 @@ func (s *Service) CreateToken(school, roomName, name, roomID string) (ReportToke
 	if roomID == "" && hasRoomInfo {
 		roomID = "room-" + auth.RandomToken(4)
 	}
+	if dup, err := roomTokenExists(s.db, school, roomName, 0); err != nil {
+		return ReportToken{}, err
+	} else if dup {
+		return ReportToken{}, badRequest("该校已存在同名机房")
+	}
+	if roomID != "" {
+		if dup, err := roomIDExists(s.db, roomID); err != nil {
+			return ReportToken{}, err
+		} else if dup {
+			return ReportToken{}, badRequest("机房 ID 已存在")
+		}
+	}
 	t := ReportToken{
 		Name:      name,
 		Token:     auth.RandomToken(24),
@@ -109,6 +145,9 @@ func (s *Service) CreateToken(school, roomName, name, roomID string) (ReportToke
 	res, err := s.db.Exec(`INSERT INTO report_tokens(name, token, room_id, school, room_name, created_at) VALUES(?,?,?,?,?,?)`,
 		t.Name, t.Token, t.RoomID, t.School, t.RoomName, t.CreatedAt)
 	if err != nil {
+		if isUniqueErr(err) {
+			return ReportToken{}, badRequest("机房名称或机房 ID 与已有记录重复")
+		}
 		return ReportToken{}, err
 	}
 	t.ID, _ = res.LastInsertId()
@@ -165,7 +204,15 @@ func (s *Service) UpdateToken(id int64, school, roomName string) (ReportToken, e
 			return ReportToken{}, badRequest("该机房已被教师机绑定，请先解除绑定后再修改学校或机房名称")
 		}
 	}
+	if dup, err := roomTokenExists(tx, school, roomName, id); err != nil {
+		return ReportToken{}, err
+	} else if dup {
+		return ReportToken{}, badRequest("该校已存在同名机房")
+	}
 	if _, err := tx.Exec(`UPDATE report_tokens SET school=?, room_name=? WHERE id=?`, school, roomName, id); err != nil {
+		if isUniqueErr(err) {
+			return ReportToken{}, badRequest("该校已存在同名机房")
+		}
 		return ReportToken{}, err
 	}
 	if _, err := tx.Exec(`UPDATE submissions SET school=?, room_name=? WHERE token_id=?`, school, roomName, id); err != nil {
