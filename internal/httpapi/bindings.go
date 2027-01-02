@@ -51,6 +51,27 @@ func (s *Server) publicBindRoom(w http.ResponseWriter, r *http.Request) {
 	ok(w, ticket)
 }
 
+type unbindRequest struct {
+	RoomID    string `json:"room_id"`
+	Token     string `json:"token"`
+	ClaimID   string `json:"claim_id"`
+	PollToken string `json:"poll_token"`
+}
+
+// publicUnbindRoom 教师机退出登录或清除本机数据时，凭当前绑定凭据解除自己的绑定。
+func (s *Server) publicUnbindRoom(w http.ResponseWriter, r *http.Request) {
+	var req unbindRequest
+	if err := readJSON(r, 1<<20, &req); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if err := s.svc.SelfUnbindRoom(req.RoomID, req.Token, req.ClaimID, req.PollToken); err != nil {
+		s.respondErr(w, err)
+		return
+	}
+	ok(w, nil)
+}
+
 // publicBindStatus 教师机轮询绑定申请状态；管理员确认后返回机房令牌。
 func (s *Server) publicBindStatus(w http.ResponseWriter, r *http.Request) {
 	var req struct {

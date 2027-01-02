@@ -659,6 +659,65 @@ func TestRebindReleasesPreviousRoom(t *testing.T) {
 	}
 }
 
+func TestSelfUnbindRoom(t *testing.T) {
+	env := setup(t)
+	if _, err := env.svc.CreateSchool("测试学校"); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := env.svc.CreateToken("测试学校", "1号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "1号机房", RoomID: tk.RoomID, ClientName: "pc"})
+	if err != nil || claim.Status != "approved" {
+		t.Fatalf("claim = %+v err=%v", claim, err)
+	}
+	bs, err := env.svc.BindClaimStatus(claim.ClaimID, claim.PollToken)
+	if err != nil || bs.Token == "" {
+		t.Fatalf("bind status = %+v err=%v", bs, err)
+	}
+	// 凭据不匹配不能解除
+	if err := env.svc.SelfUnbindRoom(tk.RoomID, "wrong-token", "", ""); err == nil {
+		t.Fatalf("wrong token should fail")
+	}
+	if err := env.svc.SelfUnbindRoom(tk.RoomID, bs.Token, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	list, err := env.svc.ListTokens()
+	if err != nil || len(list) != 1 || list[0].Bound {
+		t.Fatalf("token should be unbound after self unbind: %+v err=%v", list, err)
+	}
+	if bs, err := env.svc.BindClaimStatus(claim.ClaimID, claim.PollToken); err != nil || bs.Status != "revoked" || bs.Token != "" {
+		t.Fatalf("claim should be revoked: %+v err=%v", bs, err)
+	}
+
+	// 待裁决申请可凭 claim 凭据撤销
+	tk2, err := env.svc.CreateToken("测试学校", "2号机房", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "2号机房", RoomID: tk2.RoomID})
+	if err != nil || first.Status != "approved" {
+		t.Fatalf("first claim = %+v err=%v", first, err)
+	}
+	second, err := env.svc.CreateBindClaim(service.BindClaimInput{School: "测试学校", RoomName: "2号机房", RoomID: tk2.RoomID})
+	if err != nil || second.Status != "pending" {
+		t.Fatalf("second claim should be pending: %+v err=%v", second, err)
+	}
+	if err := env.svc.SelfUnbindRoom("", "", second.ClaimID, "wrong-poll"); err == nil {
+		t.Fatalf("wrong poll token should fail")
+	}
+	if err := env.svc.SelfUnbindRoom("", "", second.ClaimID, second.PollToken); err != nil {
+		t.Fatal(err)
+	}
+	if bs, err := env.svc.BindClaimStatus(second.ClaimID, second.PollToken); err != nil || bs.Status != "revoked" {
+		t.Fatalf("pending claim should be revoked: %+v err=%v", bs, err)
+	}
+	if list, _ := env.svc.ListTokens(); len(list) != 2 || !list[0].Bound {
+		t.Fatalf("first binding should stay bound: %+v", list)
+	}
+}
+
 func TestPublicDirectory(t *testing.T) {
 	env := setup(t)
 

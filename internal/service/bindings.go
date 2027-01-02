@@ -405,6 +405,54 @@ func (s *Service) RejectRoomBinding(id int64, actor string) error {
 	return err
 }
 
+// SelfUnbindRoom 由教师机凭当前绑定凭据解除自己的绑定：
+// 已生效绑定用 room_id + token 验证，验证通过后轮换令牌并作废绑定记录；
+// 待裁决申请用 claim_id + poll_token 验证并撤销该申请。
+func (s *Service) SelfUnbindRoom(roomID, token, claimID, pollToken string) error {
+	roomID = strings.TrimSpace(roomID)
+	token = strings.TrimSpace(token)
+	claimID = strings.TrimSpace(claimID)
+	pollToken = strings.TrimSpace(pollToken)
+	if token != "" && roomID != "" {
+		var id int64
+		var cur string
+		err := s.db.QueryRow(`SELECT id, token FROM report_tokens WHERE room_id=? ORDER BY id LIMIT 1`, roomID).Scan(&id, &cur)
+		if err == sql.ErrNoRows {
+			return notFound("机房不存在")
+		}
+		if err != nil {
+			return err
+		}
+		if cur != token {
+			return unauthorized("机房绑定凭据无效")
+		}
+		return s.UnbindRoom(id, "client")
+	}
+	if claimID != "" && pollToken != "" {
+		var status, pollHash string
+		err := s.db.QueryRow(`SELECT status, poll_hash FROM room_bindings WHERE claim_id=?`, claimID).Scan(&status, &pollHash)
+		if err == sql.ErrNoRows {
+			return notFound("绑定申请不存在或已失效")
+		}
+		if err != nil {
+			return err
+		}
+		if pollHash != sha256Hex(pollToken) {
+			return unauthorized("绑定凭据无效")
+		}
+		switch status {
+		case "pending":
+			_, err = s.db.Exec(`UPDATE room_bindings SET status='revoked', decided_at=?, decided_by=? WHERE claim_id=? AND status='pending'`, nowStr(), "client", claimID)
+			return err
+		case "approved":
+			return unauthorized("请使用机房令牌解除绑定")
+		default:
+			return nil
+		}
+	}
+	return badRequest("缺少机房绑定凭据")
+}
+
 // UnbindRoom 解除机房的设备绑定：轮换令牌使原教师机凭据失效，并作废相关绑定记录。
 func (s *Service) UnbindRoom(tokenID int64, actor string) error {
 	tx, err := s.db.Begin()

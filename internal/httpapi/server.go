@@ -78,6 +78,7 @@ func (s *Server) routes() {
 	r.Get("/api/rosters/{id}/download", s.publicRosterDownload)
 	r.Post("/api/rooms/bind", s.publicBindRoom)
 	r.Post("/api/rooms/bind/status", s.publicBindStatus)
+	r.Post("/api/rooms/unbind", s.publicUnbindRoom)
 
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Post("/login", s.adminLogin)
