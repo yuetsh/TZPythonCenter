@@ -192,12 +192,41 @@ func readJSON(r *http.Request, limit int64, dst any) error {
 	return nil
 }
 
+// clientIP 返回请求来源 IP。请求来自本机或内网反向代理（如 NPM/Nginx）时，
+// 优先采用代理转发的 X-Forwarded-For 首地址或 X-Real-IP，避免记录成代理的内网地址；
+// 直连公网来源不信任转发头，防止伪造。
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if isTrustedProxy(host) {
+		if ip := forwardedClientIP(r.Header.Get("X-Forwarded-For")); ip != "" {
+			return ip
+		}
+		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(ip) != nil {
+			return ip
+		}
 	}
 	return host
+}
+
+func isTrustedProxy(host string) bool {
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+func forwardedClientIP(header string) string {
+	for _, part := range strings.Split(header, ",") {
+		ip := strings.TrimSpace(part)
+		if ip != "" && net.ParseIP(ip) != nil {
+			return ip
+		}
+	}
+	return ""
 }
 
 func setCookie(w http.ResponseWriter, name, value, path string, maxAge int) {

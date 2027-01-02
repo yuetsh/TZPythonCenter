@@ -27,6 +27,7 @@ type ReportToken struct {
 	BoundAt      string `json:"bound_at"`
 	BoundName    string `json:"bound_name"`
 	BoundIP      string `json:"bound_ip"`
+	BoundRemark  string `json:"bound_remark"`
 	PendingCount int    `json:"pending_count"`
 }
 
@@ -35,6 +36,7 @@ func (s *Service) ListTokens() ([]ReportToken, error) {
 		COALESCE((SELECT b.decided_at FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
 		COALESCE((SELECT b.client_name FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
 		COALESCE((SELECT b.client_ip FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
+		COALESCE((SELECT b.remark FROM room_bindings b WHERE b.token_id=t.id AND b.status='approved' ORDER BY b.id DESC LIMIT 1),''),
 		(SELECT COUNT(*) FROM room_bindings b WHERE b.token_id=t.id AND b.status='pending')
 		FROM report_tokens t ORDER BY t.id DESC`)
 	if err != nil {
@@ -46,7 +48,7 @@ func (s *Service) ListTokens() ([]ReportToken, error) {
 		var t ReportToken
 		var enabled int
 		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.RoomID, &t.School, &t.RoomName, &enabled, &t.CreatedAt, &t.LastUsedAt,
-			&t.BoundAt, &t.BoundName, &t.BoundIP, &t.PendingCount); err != nil {
+			&t.BoundAt, &t.BoundName, &t.BoundIP, &t.BoundRemark, &t.PendingCount); err != nil {
 			return nil, err
 		}
 		t.Enabled = enabled == 1

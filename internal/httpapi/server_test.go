@@ -465,7 +465,7 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 		t.Fatalf("no-token ingest status = %d %v", st, out)
 	}
 
-	ticket, err := env.svc.CreateBindClaim("台州市第一职业技术学校", "1号机房", "", "teacher-pc", "127.0.0.1", "test")
+	ticket, err := env.svc.CreateBindClaim("台州市第一职业技术学校", "1号机房", "", "teacher-pc", "127.0.0.1", "test", "张老师")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 		t.Fatalf("wrong poll token should fail")
 	}
 	list, err := env.svc.ListRoomBindings()
-	if err != nil || len(list) != 1 || list[0].Status != "pending" {
+	if err != nil || len(list) != 1 || list[0].Status != "pending" || list[0].Remark != "张老师" {
 		t.Fatalf("bindings = %+v err=%v", list, err)
 	}
 	if err := env.svc.ApproveRoomBinding(list[0].ID, "admin"); err != nil {
@@ -534,6 +534,28 @@ func TestReportIngestByRoomBinding(t *testing.T) {
 	bs, err = env.svc.BindClaimStatus(ticket.ClaimID, ticket.PollToken)
 	if err != nil || bs.Status != "revoked" {
 		t.Fatalf("bind status revoked = %+v err=%v", bs, err)
+	}
+}
+
+func TestClientIPBehindProxy(t *testing.T) {
+	// 来自己方反向代理（内网地址）时采用 X-Forwarded-For 首地址
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "172.18.0.2:12345"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9, 172.18.0.2")
+	if got := clientIP(req); got != "203.0.113.9" {
+		t.Fatalf("proxied clientIP = %q", got)
+	}
+	req.Header.Del("X-Forwarded-For")
+	req.Header.Set("X-Real-IP", "203.0.113.10")
+	if got := clientIP(req); got != "203.0.113.10" {
+		t.Fatalf("X-Real-IP clientIP = %q", got)
+	}
+	// 公网直连不信任转发头，防止伪造
+	direct := httptest.NewRequest("GET", "/", nil)
+	direct.RemoteAddr = "203.0.113.50:12345"
+	direct.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := clientIP(direct); got != "203.0.113.50" {
+		t.Fatalf("direct clientIP = %q", got)
 	}
 }
 
@@ -792,7 +814,7 @@ func TestHTTPApproveAllRoomBindings(t *testing.T) {
 	}
 	tickets := make([]service.BindTicket, 0, 3)
 	for _, req := range []struct{ school, room string }{{"学校A", "301"}, {"学校A", "301"}, {"学校B", "301"}} {
-		tk, err := env.svc.CreateBindClaim(req.school, req.room, "", "pc", "127.0.0.1", "ua")
+		tk, err := env.svc.CreateBindClaim(req.school, req.room, "", "pc", "127.0.0.1", "ua", "")
 		if err != nil {
 			t.Fatal(err)
 		}

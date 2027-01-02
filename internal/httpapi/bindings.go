@@ -14,6 +14,7 @@ type bindRequest struct {
 	RoomName   string `json:"room_name"`
 	RoomID     string `json:"room_id"`
 	ClientName string `json:"client_name"`
+	Remark     string `json:"remark"`
 }
 
 // publicBindRoom 教师机发起机房绑定申请。
@@ -23,7 +24,7 @@ func (s *Server) publicBindRoom(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	ticket, err := s.svc.CreateBindClaim(req.School, req.RoomName, req.RoomID, req.ClientName, clientIP(r), r.UserAgent())
+	ticket, err := s.svc.CreateBindClaim(req.School, req.RoomName, req.RoomID, req.ClientName, clientIP(r), r.UserAgent(), req.Remark)
 	if err != nil {
 		s.respondErr(w, err)
 		return

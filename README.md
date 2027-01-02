@@ -106,7 +106,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 
 - 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体里的学校/机房字段不覆盖令牌绑定信息；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
 - 机房绑定接口（公开，供教师机自动申请绑定）：
-  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?}`，机房需已在中心登记并启用；返回 `{claim_id, poll_token, status:"pending"}`。
+  - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人/备注，展示在待确认列表中；返回 `{claim_id, poll_token, status:"pending"}`。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
   - `POST /api/rooms/bind/status`：`{claim_id, poll_token}`，返回 `{status, school, room_name, room_id, token?}`；仅管理员确认（`approved`）后返回机房令牌。
   - 管理端（需管理员会话）：`GET /api/admin/room-bindings`、`POST /api/admin/room-bindings/{id}/approve`（确认并轮换机房令牌）、`POST /api/admin/room-bindings/approve-all`（一键通过全部待确认申请）、`POST /api/admin/room-bindings/{id}/reject`、`POST /api/admin/tokens/{id}/unbind`（解除绑定并轮换令牌）。
 

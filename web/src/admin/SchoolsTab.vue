@@ -24,13 +24,17 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>学校</th><th>机房</th><th>教师机</th><th>来源 IP</th><th>申请时间</th><th>操作</th></tr>
+            <tr><th>学校</th><th>机房</th><th>申请人 / 备注</th><th>教师机</th><th>来源 IP</th><th>申请时间</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="b in pendingBindings" :key="b.id">
               <td>{{ b.school || '—' }}</td>
               <td>{{ b.room_name || '—' }}</td>
-              <td>{{ b.client_name || '—' }}</td>
+              <td style="max-width: 220px; word-break: break-word">{{ b.remark || '—' }}</td>
+              <td>
+                <div>{{ b.client_name || '—' }}</div>
+                <div v-if="b.user_agent" class="muted mono" style="font-size: 11px; max-width: 220px; word-break: break-all" :title="b.user_agent">{{ b.user_agent }}</div>
+              </td>
               <td class="mono">{{ b.client_ip || '—' }}</td>
               <td class="nowrap muted">{{ fmtDateTime(b.created_at) }}</td>
               <td class="nowrap">
@@ -203,6 +207,7 @@ const pendingBindings = computed(() => (bindings.value || []).filter((b) => b.st
 function roomBindTitle(t: any) {
   if (!t.bound) return '未绑定教师机'
   const parts = ['已绑定']
+  if (t.bound_remark) parts.push(t.bound_remark)
   if (t.bound_name) parts.push(t.bound_name)
   if (t.bound_ip) parts.push(t.bound_ip)
   if (t.bound_at) parts.push(fmtDateTime(t.bound_at))
