@@ -48,7 +48,7 @@ type unbindRequest struct {
 	Token  string `json:"token"`
 }
 
-// publicUnbindRoom 教师机退出登录或删除所有数据时，凭当前机房令牌解除自己的绑定。
+// publicUnbindRoom 教师机删除所有数据时，凭当前机房令牌解除自己的绑定。
 func (s *Server) publicUnbindRoom(w http.ResponseWriter, r *http.Request) {
 	var req unbindRequest
 	if err := readJSON(r, 1<<20, &req); err != nil {
