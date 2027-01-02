@@ -99,12 +99,13 @@ var errNotFound = errors.New("not found")
 
 // ClearResult 清空数据后返回各表删除的记录数。
 type ClearResult struct {
-	Submissions int64 `json:"submissions"`
-	Batches     int64 `json:"batches"`
-	Tokens      int64 `json:"tokens"`
-	Schools     int64 `json:"schools"`
-	Papers      int64 `json:"papers"`
-	Rosters     int64 `json:"rosters"`
+	Submissions   int64 `json:"submissions"`
+	Batches       int64 `json:"batches"`
+	Tokens        int64 `json:"tokens"`
+	Schools       int64 `json:"schools"`
+	Papers        int64 `json:"papers"`
+	Rosters       int64 `json:"rosters"`
+	RosterEntries int64 `json:"roster_entries"`
 }
 
 // ClearAllData 删除所有上报数据、批次日志、学校机房上报码和试卷库（保留管理员账号）。
@@ -142,7 +143,10 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if res.Rosters, err = deleteCount(tx, `DELETE FROM rosters`); err != nil {
 		return ClearResult{}, err
 	}
-	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens','room_bindings')`)
+	if res.RosterEntries, err = deleteCount(tx, `DELETE FROM roster_entries`); err != nil {
+		return ClearResult{}, err
+	}
+	_, _ = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_batches','report_tokens','room_bindings','roster_entries')`)
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, err
 	}

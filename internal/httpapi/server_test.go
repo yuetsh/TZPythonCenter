@@ -418,6 +418,9 @@ func TestClearAllData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := env.svc.CreateRoster("测试学校", "student", "学生名单.csv", []byte("准考证号,姓名\nS001,张三\n")); err != nil {
+		t.Fatal(err)
+	}
 	body := testPayload(t, "room-1", "e_001", sampleRecord("S001", 1, "2026-12-30T02:05:00Z", 35))
 	if st, out := env.postReport(body, tok.Token, sign(tok.Token, body), ""); st != http.StatusOK {
 		t.Fatalf("ingest status = %d %v", st, out)
@@ -431,7 +434,8 @@ func TestClearAllData(t *testing.T) {
 		t.Fatalf("clear status = %d %v", st, out)
 	}
 	data := out["data"].(map[string]any)
-	if int(data["submissions"].(float64)) != 1 || int(data["batches"].(float64)) != 1 || int(data["tokens"].(float64)) != 1 || int(data["schools"].(float64)) != 1 {
+	if int(data["submissions"].(float64)) != 1 || int(data["batches"].(float64)) != 1 || int(data["tokens"].(float64)) != 1 ||
+		int(data["schools"].(float64)) != 1 || int(data["rosters"].(float64)) != 1 || int(data["roster_entries"].(float64)) != 1 {
 		t.Fatalf("clear result unexpected: %v", data)
 	}
 	if schools, _ := env.svc.ListSchools(); len(schools) != 0 {
@@ -442,6 +446,10 @@ func TestClearAllData(t *testing.T) {
 	}
 	if rooms, _ := env.svc.ListRooms(); len(rooms) != 0 {
 		t.Fatalf("submissions not cleared")
+	}
+	var entries int
+	if err := env.db.QueryRow(`SELECT COUNT(*) FROM roster_entries`).Scan(&entries); err != nil || entries != 0 {
+		t.Fatalf("roster entries not cleared: %d err=%v", entries, err)
 	}
 }
 
