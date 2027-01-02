@@ -104,7 +104,7 @@ X-Signature: <hex(HMAC-SHA256(token, 原始请求体))>   （携带时校验）
 
 鉴权规则：
 
-- 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体里的学校/机房字段不覆盖令牌绑定信息；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
+- 必须携带有效机房令牌 `Authorization: Bearer <token>`，中心按令牌绑定的机房识别，请求体和上报记录里的学校/机房字段不覆盖令牌绑定信息（学校始终使用令牌学校）；缺少令牌、令牌无效（如已被重新绑定/解除绑定）返回 401。
 - 机房绑定接口（公开，供教师机一次性绑定）：
   - `POST /api/rooms/bind`：`{school, room_name, room_id?, client_name?, remark?}`，机房需已在中心登记且启用；`remark` 为申请人（教师机管理员姓名）。机房空闲时直接绑定：轮换令牌并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被绑定时返回 409 拒绝（提示当前绑定人，需管理员先解除绑定）。中心在反向代理后时按 `X-Forwarded-For` / `X-Real-IP` 记录真实来源 IP。
   - `POST /api/rooms/unbind`：`{room_id, token}`，教师机退出登录或删除所有数据时凭当前机房令牌解除绑定；验证通过后轮换令牌并作废绑定记录。
@@ -240,7 +240,7 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 {"code":0,"message":"ok","data":{"rosters":[{"id":"<id>","school":"椒江二职","kind":"student","title":"全校学生名单","filename":"全校学生名单.csv","size":1234,"created_at":"2026-12-31T02:00:00Z","updated_at":"2026-12-31T02:00:00Z"}]}}
 ```
 
-管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`（管理员不受学校范围限制）、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv`、`.json` 或 `.xlsx`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。学生名单必须通过 `school` 字段指定所属学校（必须已存在）；教师名单库全局共享、不按学校分存（无需传 `school`，即使传也会忽略），可上传多份并存，教师机拉取全部教师名单后在导入时按「学校」列只保留本校教师。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新学生名单的学校名称；学校下还有学生名单时不能删除学校。
+管理端接口：「学生名单库」/「教师名单库」页面使用的 `GET/POST /api/admin/rosters`、`GET /api/admin/rosters/{id}/download`（管理员不受学校范围限制）、`DELETE /api/admin/rosters/{id}`。上传仅接受 `.csv`、`.json` 或 `.xlsx`（单个 ≤ 10 MB），`kind` 表单字段为 `student`（默认）或 `teacher`，名称自动取文件名（去扩展名）。学生名单必须通过 `school` 字段指定所属学校（必须已存在）；教师名单库全局共享、不按学校分存（无需传 `school`，即使传也会忽略），可上传多份并存，教师机拉取全部教师名单后在导入时按「学校」列只保留本校教师。上传时完整解析并逐行校验：姓名与考号必填，学生行学校留空时取名单学校、填写时必须与名单学校一致，教师行必须有学校，同一名单内考号不能重复；解析或校验失败直接返回 400 且不入库。名单通常不含机房信息，教师在教师机导入后由场次考生名单决定参加哪场考试；教师名单导入后未填班级的考生归入「教师」班级。学校改名会同步更新学生名单的学校名称；学校下有机房已被教师机绑定时禁止改名，需先解除绑定；学校下还有学生名单时不能删除学校。
 
 学生在教师机提供的登录页点选班级与姓名，输入准考证号。教师机按本地名单校验，数据中心只负责提供名单，不参与学生登录。
 
@@ -253,12 +253,12 @@ GET /api/rosters/{id}/download                       # 必须带 Authorization: 
 - **概览**：记录数、机房/考试数、最近上报时间、各机房汇总、最近批次、学生上报情况对比（按学校/班级/个人，用学生名单条目与上报记录按 `(school, exam_no)` 匹配，多场次去重）
 - **成绩查询**：按机房、考试/场次、准考证号/姓名/班级筛选；提交详情按题展示作答：题干、选项正误标记、学生作答与正确答案、程序代码、运行输出、判分说明及得分；分页；导出 CSV（UTF-8 BOM，带每题得分列与场次列）或 JSON（`records` 结构与上报一致）
 - **上报批次**：最近 100 条上报/拒绝记录
-- **学校与机房**：先添加学校，再选择学校添加机房；机房被教师机绑定后可在管理台查看绑定人、机器名与来源 IP，并可解除绑定（解除会轮换令牌，使原教师机失效）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除
+- **学校与机房**：先添加学校，再选择学校添加机房；机房被教师机绑定后可在管理台查看绑定人、机器名与来源 IP，并可解除绑定（解除会轮换令牌，使原教师机失效）；学校可编辑/删除（下有机房、名单或已有上报数据时不能删除），机房可编辑/删除。学校下存在已批准的教师机绑定、或令牌存在已批准绑定时，禁止修改学校名，或修改机房名称、所属学校，需先解除绑定
 - **试卷库**：新建 / 上传 / 编辑草稿 / 发布 / 预览 / 下载 / 删除共享试卷（支持单选、多选、判断、代码填空、程序题，富文本题干与图片，代码编辑器）；草稿可编辑和删除，发布后内容不可修改，默认允许拉取并可切换「允许拉取」「答案发布」开关；已发布试卷仅在未被教师机拉取时可删除，程序题必须配置测试用例（输入 + 期望输出）
 - **学生名单库 / 教师名单库**：学生名单按学校上传/下载/删除，教师名单全局共享（可多份）；支持 `.csv` / `.json` / `.xlsx`，教师机按本机学校拉取导入；页面支持名单条目筛选、单条增删改与批量删除，修改自动重写名单文件
-- **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）、清空所有数据（需输入确认口令 `DELETE_ALL`，删除成绩/批次/学校机房/试卷/名单等，保留管理员与备份文件）
+- **系统设置**：修改管理员密码、数据库备份（`VACUUM INTO`）、清空所有数据（需输入确认口令 `DELETE_ALL`，删除成绩/批次/学校机房/试卷/名单及名单条目等，保留管理员与备份文件）
 
-管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在）。学生/教师名单条目接口：`GET/POST /api/admin/roster-entries`（`kind=student|teacher`，支持 `school`、`q` 筛选）、`PUT/DELETE /api/admin/roster-entries/{id}`、`POST /api/admin/roster-entries/batch-delete`（请求体 `{"ids":[1,2]}`，返回 `{"deleted":2}`），修改后自动重写对应名单文件。
+管理端接口（`/api/admin/*`）需 Cookie 会话，写请求需 `X-CSRF-Token`；登录失败 5 次/5 分钟锁定。学校与机房相关接口：`GET/POST /api/admin/schools`、`PUT/DELETE /api/admin/schools/{name}`、`GET/POST /api/admin/tokens`、`PUT/DELETE /api/admin/tokens/{id}`（创建机房时学校必须已存在；存在已批准绑定时学校改名和令牌的学校/机房改名返回 400，需先解除绑定）。学生/教师名单条目接口：`GET/POST /api/admin/roster-entries`（`kind=student|teacher`，支持 `school`、`q` 筛选）、`PUT/DELETE /api/admin/roster-entries/{id}`、`POST /api/admin/roster-entries/batch-delete`（请求体 `{"ids":[1,2]}`，返回 `{"deleted":2}`），修改后自动重写对应名单文件。
 
 ## 数据目录
 
@@ -290,7 +290,7 @@ internal/auth/           bcrypt、随机令牌、CSRF、UUID
 internal/model/          上报数据结构
 internal/service/        上报校验/落库、机房绑定、管理员、查询、导出、备份
 internal/httpapi/        HTTP 路由与处理器、测试
-migrations/              数据库迁移脚本（0001–0023，含试卷库、名单库、机房绑定等）
+migrations/              数据库迁移脚本（0001–0024，含试卷库、名单库、机房绑定等）
 web/                     Vue 3 + Vite + Naive UI 前端（src/admin 管理台、src/shared 公共模块）
 examples/sample-report.json 上报示例
 build.sh                 构建脚本
